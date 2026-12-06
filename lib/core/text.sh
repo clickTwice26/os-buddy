@@ -1,52 +1,90 @@
-# lib/core/text.sh: small text and number helpers used everywhere.
-# Each one prints its result, so you use it like:  name="$(trim "$name")"
+# =====================================================================
+# lib/core/text.sh
+#
+# Purpose:
+#   Small text and number helpers used by the other files.
+#
+# Each helper prints its result to stdout, so it is used like this:
+#   name="$(trim "$name")"
+# =====================================================================
 
-# Remove spaces at the start:  "  hi " -> "hi "
-trim_left() {
-  local s="$1"
-  s="${s#"${s%%[![:space:]]*}"}"
-  printf '%s' "$s"
-}
 
-# Remove spaces at both ends:  "  hi " -> "hi"
+# ---------------------------------------------------------------------
+# trim TEXT
+#   Prints TEXT without white space at the start and at the end.
+#   Example: "  hello  "  ->  "hello"
+# ---------------------------------------------------------------------
 trim() {
-  local s="$1"
-  s="${s#"${s%%[![:space:]]*}"}"
-  s="${s%"${s##*[![:space:]]}"}"
-  printf '%s' "$s"
+  local text="$1"
+
+  # Group 1 is everything from the first to the last non-space character.
+  if [[ "$text" =~ ^[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  fi
+  # A text with only spaces does not match, so nothing is printed.
 }
 
-# Cut a long text to N characters, ending with "...".
+
+# ---------------------------------------------------------------------
+# shorten TEXT MAX
+#   Prints TEXT, cut to at most MAX characters. A cut text ends in "...".
+#   Example: shorten "abcdefghij" 6  ->  "abc..."
+# ---------------------------------------------------------------------
 shorten() {
-  local text="$1" n="$2"
-  if (( ${#text} > n )); then
-    printf '%s...' "${text:0:n-3}"
+  local text="$1"
+  local max="$2"
+
+  if (( ${#text} > max )); then
+    printf '%s...' "${text:0:max-3}"
   else
     printf '%s' "$text"
   fi
 }
 
-# Kilobytes as a short size:  47980468 -> 45.8G
+
+# ---------------------------------------------------------------------
+# human_kb KILOBYTES
+#   Prints a size in a short, human-readable form.
+#   Example: 47980468  ->  "45.8G"
+# ---------------------------------------------------------------------
 human_kb() {
-  awk -v kb="$1" 'BEGIN {
+  awk -v size="$1" 'BEGIN {
     split("K M G T P", unit, " ")
     i = 1
-    while (kb >= 1024 && i < 5) { kb /= 1024; i++ }
-    printf (i == 1 ? "%d%s" : "%.1f%s"), kb, unit[i]
+    while (size >= 1024 && i < 5) {
+      size = size / 1024
+      i++
+    }
+    if (i == 1) printf "%d%s", size, unit[i]
+    else        printf "%.1f%s", size, unit[i]
   }'
 }
 
-# Seconds as a short age:  93784 -> 1d 2h,  3700 -> 1h 1m,  59 -> 59s
+
+# ---------------------------------------------------------------------
+# human_age SECONDS
+#   Prints a time span in a short form.
+#   Examples: 93784 -> "1d 2h",  3700 -> "1h 1m",  59 -> "59s"
+# ---------------------------------------------------------------------
 human_age() {
-  local s="${1:-0}"
-  if   (( s >= 86400 )); then printf '%dd %dh' $(( s / 86400 )) $(( s % 86400 / 3600 ))
-  elif (( s >= 3600 ));  then printf '%dh %dm' $(( s / 3600 )) $(( s % 3600 / 60 ))
-  elif (( s >= 60 ));    then printf '%dm' $(( s / 60 ))
-  else                        printf '%ds' "$s"
+  local seconds="${1:-0}"
+  local days=$(( seconds / 86400 ))
+  local hours=$(( seconds % 86400 / 3600 ))
+  local minutes=$(( seconds % 3600 / 60 ))
+
+  if   (( seconds >= 86400 )); then printf '%dd %dh' "$days" "$hours"
+  elif (( seconds >= 3600 ));  then printf '%dh %dm' "$hours" "$minutes"
+  elif (( seconds >= 60 ));    then printf '%dm' "$minutes"
+  else                              printf '%ds' "$seconds"
   fi
 }
 
-# True on macOS. Linux and macOS keep many facts in different places.
+
+# ---------------------------------------------------------------------
+# is_mac
+#   Returns 0 (true) on macOS. Linux and macOS keep many system facts
+#   in different places, so some functions need to know which it is.
+# ---------------------------------------------------------------------
 is_mac() {
   [[ "$(uname -s)" == Darwin ]]
 }

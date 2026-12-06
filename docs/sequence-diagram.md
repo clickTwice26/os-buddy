@@ -11,9 +11,8 @@ Related docs: [flowchart.md](flowchart.md) (decisions and branches), [use-case-d
 | 2 | [One goal, end to end](#2-one-goal-end-to-end-the-agent-loop) | `agent_run_goal` in `lib/ai/agent.sh` |
 | 3 | [Calling Gemini with retries](#3-calling-gemini-with-retries) | `gemini_call` in `lib/ai/gemini.sh` |
 | 4 | [Running one tool call](#4-running-one-tool-call-with-the-safety-policy) | `tools_dispatch`, `tools_approve`, `policy_check_command` |
-| 5 | [Asking one approval for several actions](#5-grouped-approval-two-or-more-actions-in-one-reply) | `agent_group_approval` |
-| 6 | [Chat mode](#6-chat-mode) | `chat_loop` |
-| 7 | [Admin reports (disk, health)](#7-admin-reports-no-api-key-no-gemini) | `lib/admin/*.sh`, `lib/core/viz.sh` |
+| 5 | [Chat mode](#5-chat-mode) | `chat_loop` |
+| 6 | [Admin reports (disk, health)](#6-admin-reports-no-api-key-no-gemini) | `lib/admin/*.sh`, `lib/core/report.sh` |
 
 Participants used below:
 
@@ -26,7 +25,6 @@ Participants used below:
 | Tools | `lib/ai/tools.sh` | The actions the model may take |
 | Policy | `lib/ai/policy.sh` | Classifies an action as allow, ask or block |
 | UI | `lib/core/ui.sh` | Messages and prompts for the human (all on stderr) |
-| Render | `lib/ai/render.sh` | Turns the model's Markdown into terminal text |
 
 ---
 
@@ -45,12 +43,12 @@ sequenceDiagram
     participant UI as ui.sh
 
     User->>Entry: os-buddy [flags] [goal]
-    Entry->>Entry: load libs (ui, config, policy, gemini, tools, agent, viz, render, admin)
+    Entry->>Entry: load libs (ui, text, config, report, admin, policy, gemini, tools, agent)
     Entry->>Entry: check_bash (4.4 or newer) and check_os (Linux, macOS, BSD)
 
     alt first word is an admin command (disk, health)
         Entry->>Admin: admin_run args
-        Admin-->>User: report on stdout (see diagram 7)
+        Admin-->>User: report on stdout (see diagram 6)
         Admin-->>Entry: status 0, 4, 5, 1 or 2
         Entry-->>User: exit with that status
     else agent mode
@@ -77,7 +75,7 @@ sequenceDiagram
             Entry-->>User: exit with that code
         else no goal, and stdin and stderr are a terminal
             Entry->>Entry: chat_loop
-            Note over Entry: see diagram 6
+            Note over Entry: see diagram 5
         else no goal and no terminal
             Entry->>UI: ui_error "no goal given and no terminal for chat"
             Entry-->>User: exit 2
@@ -100,7 +98,6 @@ sequenceDiagram
     participant API as Gemini API (Google)
     participant Tools as tools.sh
     participant UI as ui.sh
-    participant Render as render.sh
 
     User->>Agent: goal text
     Agent->>Agent: agent_add_user_text (append to history.json)
@@ -121,14 +118,12 @@ sequenceDiagram
         Note over Agent: Gemini 3 needs its thoughtSignature fields<br/>sent back unchanged, so the reply is never rebuilt
 
         alt no functionCall parts (the model is finished)
-            Agent->>Render: render_answer (Markdown text)
-            Render-->>User: answer on stdout
+            Agent-->>User: answer on stdout (plain text, as the model wrote it)
             opt finishReason is MAX_TOKENS
                 Agent->>UI: ui_warn "the answer was cut off"
             end
             Agent-->>User: return 0
         else one or more functionCall parts
-            Agent->>Agent: agent_group_approval (diagram 5)
             loop each tool call, in order
                 Agent->>Tools: tools_dispatch name and args
                 Note over Tools: run_command, read_file, write_file, edit_file or ask_user<br/>policy and approval checks happen here (diagram 4)
@@ -211,8 +206,6 @@ sequenceDiagram
         Tools->>Tools: tools_approve
         alt "always allow" was chosen earlier for this program
             Tools->>UI: ui_step auto
-        else a grouped answer exists (all or none)
-            Note over Tools: all = go, none = denied
         else --yes flag is set
             Tools->>UI: ui_info "auto-approved (--yes)"
         else ask the human
@@ -240,41 +233,7 @@ sequenceDiagram
 
 ---
 
-## 5. Grouped approval (two or more actions in one reply)
-
-When Gemini asks for several risky actions at once, os-buddy shows them together and asks **one** question instead of many. Blocked actions are not part of the question and stay blocked.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant Agent as agent.sh
-    participant Tools as tools.sh
-    participant UI as ui.sh
-
-    Agent->>Agent: n = number of functionCall parts in the reply
-    alt n below 2, or --yes, or no human present
-        Note over Agent: skip grouping (each call is handled on its own)
-    else n is 2 or more
-        loop each call
-            Agent->>Tools: tools_needs_approval name and args
-            Tools-->>Agent: "label, reason, risk" or nothing
-        end
-        alt fewer than 2 calls need approval
-            Note over Agent: skip grouping
-        else 2 or more need approval
-            Agent->>UI: ui_approve_batch (list of actions)
-            UI->>User: N actions need approval: y all, n none, o one by one
-            User-->>UI: answer
-            UI-->>Agent: 0 all, 1 none, 2 one by one
-            Note over Agent: TOOLS_BATCH = all, none or empty<br/>it is cleared after this reply
-        end
-    end
-```
-
----
-
-## 6. Chat mode
+## 5. Chat mode
 
 Started when no goal is given and a human is at the terminal. The history is kept between turns, so the model remembers earlier goals until `/reset`.
 
@@ -313,7 +272,7 @@ sequenceDiagram
 
 ---
 
-## 7. Admin reports (no API key, no Gemini)
+## 6. Admin reports (no API key, no Gemini)
 
 `os-buddy disk [PATH]` and `os-buddy health` run fixed, read-only checks. The dispatcher finds a command by the function name `admin_cmd_<word>`, so a new command needs no change in the entry script.
 
@@ -325,7 +284,7 @@ sequenceDiagram
     participant Admin as admin/common.sh
     participant Report as admin/disk.sh / admin/health.sh
     participant OS as Operating system
-    participant Viz as viz.sh
+    participant Rep as report.sh
 
     User->>Entry: os-buddy disk /var  (or: os-buddy health)
     Entry->>Admin: admin_is_command "disk"
@@ -341,17 +300,17 @@ sequenceDiagram
         Report->>OS: df -P -k (disk) or /proc files, sysctl, vm_stat (health)
         OS-->>Report: raw numbers
         Report->>Report: pick real disks, parse text into numbers (Linux and macOS differ)
-        Report->>Viz: viz_title, viz_section, viz_table, viz_bar, viz_badge
-        Viz-->>User: coloured report on stdout (plain text when not a terminal)
+        Report->>Rep: report_title, report_section, report_table, report_item
+        Rep-->>User: plain-text report on stdout
         opt disk was given a PATH
             Report->>OS: du -sk of each item in PATH
             OS-->>Report: sizes
-            Report->>Viz: table of the 10 biggest items
-            Viz-->>User: table
+            Report->>Rep: table of the 10 biggest items
+            Rep-->>User: table
         end
         Report->>Report: compare each percent to WARN (70) and CRIT (90)
-        Report->>Viz: Alerts or Verdict section
-        Viz-->>User: ok, warn or crit badges
+        Report->>Rep: report_alert / report_verdict (Alerts or Verdict section)
+        Rep-->>User: [OK], [WARNING] or [CRITICAL] lines
     end
 
     Report-->>Entry: 0 all fine, 4 warning, 5 critical

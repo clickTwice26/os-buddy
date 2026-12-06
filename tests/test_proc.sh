@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # tests/test_proc.sh: "os-buddy proc" (process management).
 source "$(dirname "$0")/helpers.sh"
-export NO_COLOR=1 LC_ALL=C
 
 # Overview: summary and both top-10 tables.
 out="$("$OSBUDDY" proc)"

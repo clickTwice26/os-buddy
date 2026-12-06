@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # tests/test_disk.sh: "os-buddy disk" (disk monitoring).
 source "$(dirname "$0")/helpers.sh"
-export NO_COLOR=1 LC_ALL=C
 
 out="$("$OSBUDDY" disk)"; rc=$?
 assert_contains "$out" "Filesystems" "report has the disk table"

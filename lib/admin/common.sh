@@ -1,102 +1,149 @@
-# lib/admin/common.sh: runs the admin commands (os-buddy disk, health, ...).
+# =====================================================================
+# lib/admin/common.sh
 #
-# Admin commands do not use Gemini. They run fixed, safe checks and draw
-# the result with lib/core/viz.sh, so they work without an API key.
+# Purpose:
+#   Shared code for the admin commands (os-buddy disk, health, ...).
 #
-# To add a command "foo": write a function admin_cmd_foo in its own file
-# (lib/admin/foo.sh) and add that file to lib/load.sh. The dispatcher
-# below finds the command by its function name.
+#   Admin commands do not use the AI. They run fixed, safe checks and
+#   print a plain-text report (see lib/core/report.sh), so they work
+#   without an API key.
 #
-# Exit codes of a report: 0 all fine, 4 warning, 5 critical, 1 error,
-# 2 usage error.
+# How to add a command "foo":
+#   Write a function admin_cmd_foo in a new file lib/admin/foo.sh and
+#   add that file to lib/load.sh. admin_run finds it by its name.
 #
 # Flags that work for every admin command (anywhere on the line):
 #   -y, --yes       approve every change without asking
 #   -n, --dry-run   show the commands that would change something, run none
+#
+# Exit codes:
+#   0 fine, 4 warning, 5 critical, 1 error, 2 usage error
+# =====================================================================
 
-ADMIN_OK=0 ADMIN_WARN=4 ADMIN_CRIT=5
 ADMIN_YES=0
 ADMIN_DRY_RUN=0
-REPORT_STATUS=0      # worst level seen by report_alert: 0, 4 or 5
 
-# True when the word is the name of an admin command.
+
+# ---------------------------------------------------------------------
+# admin_is_command WORD
+#   Returns 0 (true) when WORD is the name of an admin command, that is,
+#   when a function called admin_cmd_WORD exists.
+# ---------------------------------------------------------------------
 admin_is_command() {
-  [[ "$1" =~ ^[a-z]+$ ]] && declare -F "admin_cmd_$1" > /dev/null
+  local word="$1"
+  [[ "$word" =~ ^[a-z]+$ ]] && declare -F "admin_cmd_$word" > /dev/null
 }
 
-# Run one admin command: admin_run disk [args...]
-# The shared flags are taken out here, so each command never sees them.
+
+# ---------------------------------------------------------------------
+# admin_run NAME [ARGUMENTS...]
+#   Runs one admin command, for example:  admin_run disk /home
+#   The shared flags (--yes, --dry-run) are taken out here, so the
+#   command itself never sees them.
+# ---------------------------------------------------------------------
 admin_run() {
-  local cmd="$1" arg
-  local -a args=()
+  local name="$1"
+  local argument
+  local -a arguments=()
   shift
-  for arg in "$@"; do
-    case "$arg" in
+
+  for argument in "$@"; do
+    case "$argument" in
       -y|--yes)     ADMIN_YES=1 ;;
       -n|--dry-run) ADMIN_DRY_RUN=1 ;;
-      *)            args+=("$arg") ;;
+      *)            arguments+=("$argument") ;;
     esac
   done
-  REPORT_STATUS=$ADMIN_OK
-  "admin_cmd_$cmd" "${args[@]}"
+
+  REPORT_STATUS=$STATUS_OK
+  "admin_cmd_$name" "${arguments[@]}"
 }
 
-# Show a problem as a badge and remember how bad it is.
-#   report_alert warn|crit "text"
-# A report ends with:  return "$REPORT_STATUS"
-report_alert() {
-  local level="$1" text="$2"
-  viz_badge "$level" "$text"
-  if [[ "$level" == crit ]]; then
-    REPORT_STATUS=$ADMIN_CRIT
-  elif [[ "$level" == warn ]] && (( REPORT_STATUS < ADMIN_WARN )); then
-    REPORT_STATUS=$ADMIN_WARN
-  fi
-}
 
-# The last line of a report: one badge that sums up REPORT_STATUS.
-#   report_verdict "good text" "warning text" "critical text"
-report_verdict() {
-  case "$REPORT_STATUS" in
-    "$ADMIN_OK")   viz_badge ok   "$1" ;;
-    "$ADMIN_WARN") viz_badge warn "$2" ;;
-    *)             viz_badge crit "$3" ;;
-  esac
-}
-
-# Print a usage error for a command and return 2.
-#   admin_usage_error "message" usage_function
+# ---------------------------------------------------------------------
+# admin_usage_error MESSAGE USAGE_FUNCTION
+#   Prints an error and the command's help text. Returns 2.
+# ---------------------------------------------------------------------
 admin_usage_error() {
-  ui_error "$1"
-  "$2" >&2
+  local message="$1"
+  local usage_function="$2"
+
+  ui_error "$message"
+  "$usage_function" >&2
   return 2
 }
 
-# Ask before a change. Yes with --yes; no when nobody is at the keyboard.
+
+# ---------------------------------------------------------------------
+# admin_confirm QUESTION
+#   Asks before a change.
+#   Returns 0 (yes) with --yes, 1 (no) when nobody is at the keyboard.
+# ---------------------------------------------------------------------
 admin_confirm() {
-  [[ "$ADMIN_YES" == 1 ]] && return 0
-  ui_is_interactive || { ui_error "no terminal to ask in; add --yes to approve"; return 1; }
+  if [[ "$ADMIN_YES" == 1 ]]; then
+    return 0
+  fi
+  if ! ui_is_interactive; then
+    ui_error "no terminal to ask in; add --yes to approve"
+    return 1
+  fi
   ui_confirm "$1"
 }
 
-# True for --dry-run. Prints the "nothing was changed" badge too.
+
+# ---------------------------------------------------------------------
+# admin_dry_run
+#   Returns 0 (true) when --dry-run was given, and says so.
+# ---------------------------------------------------------------------
 admin_dry_run() {
-  [[ "$ADMIN_DRY_RUN" == 1 ]] || return 1
-  viz_badge info "dry run: nothing was changed"
+  if [[ "$ADMIN_DRY_RUN" == 1 ]]; then
+    report_message info "dry run: nothing was changed"
+    return 0
+  fi
+  return 1
 }
 
-# Run a command that changes the system, after showing it and asking.
-#   admin_exec "what it does" command [args...]
-# Returns the command's exit code, 1 when not approved, 0 for --dry-run.
-# ADMIN_SHOW="text" admin_exec ...  shows "text" instead of the command
-# (used when the command is a small helper function around the real one).
-admin_exec() {
-  local what="$1" shown
+
+# ---------------------------------------------------------------------
+# admin_should_run DESCRIPTION COMMAND [ARGUMENTS...]
+#   Shows what a change will do and the exact command, then decides
+#   whether it may run.
+#   Returns: 0 = run it now
+#            1 = the user said no (or nobody was there to ask)
+#            2 = dry run, do not run it
+# ---------------------------------------------------------------------
+admin_should_run() {
+  local description="$1"
   shift
-  shown="${ADMIN_SHOW:-$(printf '%q ' "$@")}"
-  printf '  %s%s%s\n    %s$ %s%s\n' "$VIZ_BOLD" "$what" "$VIZ_RESET" \
-    "$VIZ_DIM" "${shown% }" "$VIZ_RESET"
-  admin_dry_run && return 0
-  admin_confirm "Run it?" || { viz_badge info "cancelled, nothing was changed"; return 1; }
-  "$@"
+
+  printf '  %s\n' "$description"
+  printf '    $ %s\n' "$(printf '%q ' "$@")"   # %q quotes each word safely
+
+  if admin_dry_run; then
+    return 2
+  fi
+  if ! admin_confirm "Run it?"; then
+    report_message info "cancelled, nothing was changed"
+    return 1
+  fi
+  return 0
+}
+
+
+# ---------------------------------------------------------------------
+# admin_exec DESCRIPTION COMMAND [ARGUMENTS...]
+#   Runs a command that changes the system, after showing it and asking
+#   (see admin_should_run).
+#   Returns: the command's exit code, 1 when not approved, 0 for a dry run.
+# ---------------------------------------------------------------------
+admin_exec() {
+  local description="$1"
+  shift
+
+  admin_should_run "$description" "$@"
+  case $? in
+    0) "$@" ;;              # approved: run it and return its exit code
+    2) return 0 ;;          # dry run: nothing to do
+    *) return 1 ;;          # not approved
+  esac
 }

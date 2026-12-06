@@ -2,7 +2,7 @@
 # tests/test_status.sh: the "os-buddy status" dashboard and the
 # system_report tool that gives the AI the same reports.
 source "$(dirname "$0")/helpers.sh"
-export NO_COLOR=1 LC_ALL=C OSBUDDY_BACKUP_DIR="$TEST_TMP/backups"
+export OSBUDDY_BACKUP_DIR="$TEST_TMP/backups"
 
 out="$("$OSBUDDY" status)"; rc=$?
 for part in "System status" "Health" "Top 5 processes" "Users" "Backups" "Verdict"; do
@@ -23,6 +23,7 @@ printf '%s' '{"report":"users add x"}' > a.json
 tools_dispatch system_report a.json r.json 2> /dev/null
 assert_contains "$(jq -r .error r.json)" "unknown report" "system_report refuses anything else"
 printf '%s' '{"report":"status"}' > a.json
-assert_eq "" "$(tools_needs_approval system_report a.json)" "system_report needs no approval"
+tools_describe system_report a.json
+assert_eq "allow" "$TOOL_DECISION" "system_report needs no approval"
 
 finish

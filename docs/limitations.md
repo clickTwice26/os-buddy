@@ -62,7 +62,7 @@ so some commands get through that should not.
 
 | # | Priority | Problem | Fix idea |
 |---|---|---|---|
-| 6.1 | low | The offline tests use a fake Gemini API. Real API runs were checked by hand (system stats, file changes, grouped approvals, system_report), not in CI, because CI has no key. | A nightly CI job with a key kept as a GitHub secret. |
+| 6.1 | low | The offline tests use a fake Gemini API. Real API runs were checked by hand (system stats, file changes, approvals, system_report), not in CI, because CI has no key. | A nightly CI job with a key kept as a GitHub secret. |
 | 6.2 | done | ~~Tested only on Linux.~~ CI now runs every push on macOS 15 (Apple chip and Intel) and in Bash 4.4, Bash 5.2, Ubuntu 22.04/24.04, Debian 12, Fedora 41 and Alpine 3.20 containers. | - |
 | 6.3 | done | ~~ShellCheck has not been run.~~ It runs in CI on every push. | - |
 | 6.4 | low | Chat mode, history trimming and Ctrl-C have no automated tests. The approval prompts are tested with a pretend terminal. | Use `script` or `expect` to fake a terminal in tests. |
