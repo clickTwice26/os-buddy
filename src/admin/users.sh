@@ -1,0 +1,320 @@
+#!/usr/bin/env bash
+# src/admin/users.sh: standalone user management script for OS-Buddy.
+# Works offline on Linux (standard + BusyBox/Alpine) and macOS.
+#
+# Usage:
+#   users.sh [add NAME [--admin] | lock NAME | unlock NAME | delete NAME] [--yes] [--dry-run] [-h|--help]
+
+set -u
+set -o pipefail
+
+if [[ -z "${_OSBUDDY_SRC_ADMIN_USERS_LOADED:-}" ]]; then
+  _OSBUDDY_SRC_ADMIN_USERS_LOADED=1
+
+  _USERS_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=src/admin/common.sh
+  source "$_USERS_DIR/common.sh"
+
+  users_usage() {
+    cat <<'EOF'
+Usage: users.sh [ACTION NAME] [--admin] [--yes] [--dry-run]
+
+  (nothing)       people accounts, administrators, who is logged in
+  add NAME        create an account with a home folder (--admin: make it an admin)
+  lock NAME       block logins for the account (files are kept)
+  unlock NAME     allow logins again
+  delete NAME     remove the account; the home folder is KEPT
+
+Changes need sudo/root. root, your own account and system accounts are protected.
+Exit code: 0 done, 1 error or refused, 2 usage error.
+EOF
+  }
+
+  # ---- inspection ----
+
+  users_uid_min() {
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      echo 500
+    else
+      awk '$1 == "UID_MIN" { print $2; found = 1 } END { if (!found) print 1000 }' /etc/login.defs 2>/dev/null ||
+        echo 1000
+    fi
+  }
+
+  users_all() {
+    local u uid
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      dscl . -list /Users UniqueID | while read -r u uid; do
+        [[ "$u" == _* ]] && continue
+        printf '%s\t%s\t%s\t%s\n' "$u" "$uid" \
+          "$(dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null | awk '{ print $2 }')" \
+          "$(dscl . -read "/Users/$u" UserShell 2>/dev/null | awk '{ print $2 }')"
+      done
+    else
+      { getent passwd 2>/dev/null || cat /etc/passwd; } |
+        awk -F: -v OFS='\t' '{ print $1, $3, $6, $7 }'
+    fi
+  }
+
+  users_people() {
+    users_all | awk -F'\t' -v min="$(users_uid_min)" '$2 == 0 || ($2 >= min && $2 < 65534)'
+  }
+
+  users_admins() {
+    local g
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      dscl . -read /Groups/admin GroupMembership 2>/dev/null | tr ' ' '\n' | sed 1d
+    else
+      for g in sudo wheel admin; do
+        { getent group "$g" 2>/dev/null || grep "^$g:" /etc/group 2>/dev/null || true; } |
+          cut -d: -f4 | tr ',' '\n'
+      done
+    fi | grep -v '^$' | sort -u || true
+  }
+
+  users_exists() {
+    id "$1" >/dev/null 2>&1
+  }
+
+  USERS_SUDO=()
+  users_set_sudo() {
+    USERS_SUDO=()
+    (( EUID == 0 )) || USERS_SUDO=(sudo)
+  }
+
+  users_admin_group() {
+    if getent group sudo >/dev/null 2>&1 || grep -q '^sudo:' /etc/group 2>/dev/null; then
+      echo sudo
+    else
+      echo wheel
+    fi
+  }
+
+  users_who_table() {
+    local rows
+    rows="$(who 2>/dev/null | awk -v OFS='\t' '{
+      from = "local"
+      if (match($0, /\(.*\)/)) from = substr($0, RSTART + 1, RLENGTH - 2)
+      since = $3 " " $4; if ($5 !~ /^\(/ && $5 != "") since = since " " $5
+      print $1, $2, since, from
+    }' || true)"
+    if [[ -z "$rows" ]]; then
+      viz_badge info "nobody is logged in on a terminal"
+      return 0
+    fi
+    rows="$(while IFS=$'\t' read -r u t s f; do
+      [[ -n "$u" ]] || continue
+      [[ "$u" =~ ^[0-9]+$ ]] && u="$(id -nu "$u" 2>/dev/null || echo "$u")"
+      printf '%s\t%s\t%s\t%s\n' "$u" "$t" "$s" "$f"
+    done <<< "$rows")"
+    printf 'User\tTerminal\tSince\tFrom\n%s\n' "$rows" | viz_table
+  }
+
+  users_overview() {
+    local name uid home shell admins status rows=""
+    admins="$(users_admins)"
+    viz_title "Users"
+
+    viz_section "Accounts for people"
+    while IFS=$'\t' read -r name uid home shell; do
+      [[ -n "$name" ]] || continue
+      status="active"
+      [[ "$shell" == */nologin || "$shell" == */false ]] && status="no login"
+      grep -qx "$name" <<< "$admins" && status="$status, ${VIZ_YELLOW}admin${VIZ_RESET}"
+      (( uid == 0 )) && status="${VIZ_YELLOW}superuser${VIZ_RESET}"
+      [[ "$name" == "$(id -un)" ]] && name="$name (you)"
+      rows+="$name"$'\t'"$uid"$'\t'"$home"$'\t'"${shell:--}"$'\t'"$status"$'\n'
+    done < <(users_people)
+    printf 'User\tUID\tHome\tShell\tStatus\n%s' "$rows" | viz_table
+    viz_kv "All accounts" "$(users_all | grep -c . || true) (including system accounts)"
+    viz_kv "Administrators" "$(printf '%s' "$admins" | tr '\n' ' ')"
+
+    viz_section "Logged in now"
+    users_who_table
+
+    if command -v last >/dev/null 2>&1; then
+      viz_section "Recent logins"
+      { last -n 5 2>/dev/null || last -5 2>/dev/null || true; } |
+        grep -v -e '^$' -e 'begins' | head -n 5 | sed "s/^/  $VIZ_DIM/; s/\$/$VIZ_RESET/" || true
+    fi
+    return 0
+  }
+
+  # ---- validation ----
+
+  users_check() {
+    local name="${1:-}" mode="${2:-}" uid
+    [[ -n "$name" ]] || { admin_error "a user NAME is needed"; return "$ADMIN_USAGE"; }
+    if [[ ! "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+      admin_error "invalid name '$name': use lowercase letters, digits, - or _ (max 32), starting with a letter"
+      return "$ADMIN_USAGE"
+    fi
+    if [[ "$mode" == new ]]; then
+      users_exists "$name" && { admin_error "user '$name' already exists"; return "$ADMIN_ERR"; }
+      return 0
+    fi
+    users_exists "$name" || { admin_error "no user named '$name'"; return "$ADMIN_ERR"; }
+    uid="$(id -u "$name")"
+    (( uid == 0 )) && { admin_error "refusing to change root"; return "$ADMIN_ERR"; }
+    [[ "$name" == "$(id -un)" ]] && { admin_error "refusing to change your own account while you use it"; return "$ADMIN_ERR"; }
+    if (( uid < $(users_uid_min) || uid >= 65534 )); then
+      admin_error "refusing to change system account '$name' (uid $uid)"
+      return "$ADMIN_ERR"
+    fi
+    return 0
+  }
+
+  # ---- state-changing operations ----
+
+  # Args: $1=name, $2=is_admin (0|1), $3=approved (0|1, optional)
+  users_add() {
+    local name="${1:-}" is_admin="${2:-0}" approved="${3:-${ADMIN_YES:-0}}"
+    local -a cmd
+    users_check "$name" new || return $?
+    users_set_sudo
+    viz_title "Add user $name"
+
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      cmd=(${USERS_SUDO[@]+"${USERS_SUDO[@]}"} sysadminctl -addUser "$name" -fullName "$name" -password -)
+      [[ "$is_admin" == 1 ]] && cmd+=(-admin)
+      admin_exec "Create the account (you will type its password)" --approved "$approved" "${cmd[@]}" || return "$ADMIN_ERR"
+    elif command -v useradd >/dev/null 2>&1; then
+      admin_exec "Create the account with a home folder" --approved "$approved" \
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} useradd -m -s /bin/bash "$name" || return "$ADMIN_ERR"
+      if [[ "$is_admin" == 1 ]]; then
+        admin_exec "Make it an administrator" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} usermod -aG "$(users_admin_group)" "$name" || return "$ADMIN_ERR"
+      fi
+    else
+      admin_exec "Create the account with a home folder" --approved "$approved" \
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} adduser -D -s /bin/sh "$name" || return "$ADMIN_ERR"
+      if [[ "$is_admin" == 1 ]]; then
+        admin_exec "Make it an administrator" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} addgroup "$name" "$(users_admin_group)" || return "$ADMIN_ERR"
+      fi
+    fi
+    [[ "${ADMIN_DRY_RUN:-0}" == 1 ]] && return 0
+
+    viz_badge ok "user $name created"
+    if [[ "$(admin_os_type)" != Darwin ]]; then
+      viz_badge info "the account has no password yet, so nobody can log in with one"
+      if [[ "$approved" != 1 ]] && admin_is_interactive && admin_confirm "Set a password now?"; then
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} passwd "$name"
+      else
+        printf '  %sSet one later with: %s passwd %s%s\n' "$VIZ_DIM" "${USERS_SUDO[*]:-}" "$name" "$VIZ_RESET"
+      fi
+    fi
+    return 0
+  }
+
+  users_busybox_passwd() {
+    local out rc
+    out="$("$@" 2>&1)"
+    rc=$?
+    [[ -n "$out" ]] && printf '    %s\n' "$out"
+    if (( rc != 0 )) && [[ "$out" == *already* || "$out" == *unchanged* || "$out" == *"not locked"* ]]; then
+      viz_badge info "no change needed: the account was already in that state"
+      return 0
+    fi
+    return "$rc"
+  }
+
+  # Args: $1=name, $2=action (lock|unlock), $3=approved (0|1, optional)
+  users_lock() {
+    local name="${1:-}" action="${2:-lock}" approved="${3:-${ADMIN_YES:-0}}"
+    users_check "$name" existing || return $?
+    users_set_sudo
+    viz_title "$( [[ "$action" == lock ]] && echo Lock || echo Unlock ) user $name"
+
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      if [[ "$action" == lock ]]; then
+        admin_exec "Block logins" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} pwpolicy -u "$name" disableuser || return "$ADMIN_ERR"
+      else
+        admin_exec "Allow logins" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} pwpolicy -u "$name" enableuser || return "$ADMIN_ERR"
+      fi
+    elif command -v usermod >/dev/null 2>&1; then
+      if [[ "$action" == lock ]]; then
+        admin_exec "Block password logins" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} usermod -L "$name" || return "$ADMIN_ERR"
+      else
+        admin_exec "Allow password logins" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} usermod -U "$name" || return "$ADMIN_ERR"
+      fi
+    else
+      if [[ "$action" == lock ]]; then
+        ADMIN_SHOW="${USERS_SUDO[*]:+${USERS_SUDO[*]} }passwd -l $name" \
+          admin_exec "Block password logins" --approved "$approved" \
+          users_busybox_passwd ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} passwd -l "$name" || return "$ADMIN_ERR"
+      else
+        ADMIN_SHOW="${USERS_SUDO[*]:+${USERS_SUDO[*]} }passwd -u $name" \
+          admin_exec "Allow password logins" --approved "$approved" \
+          users_busybox_passwd ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} passwd -u "$name" || return "$ADMIN_ERR"
+      fi
+    fi
+    [[ "${ADMIN_DRY_RUN:-0}" == 1 ]] && return 0
+
+    viz_badge ok "user $name ${action}ed"
+    [[ "$action" == lock ]] &&
+      printf '  %sNote: SSH keys can still work; remove ~%s/.ssh/authorized_keys to block them too.%s\n' \
+        "$VIZ_DIM" "$name" "$VIZ_RESET"
+    return 0
+  }
+
+  # Args: $1=name, $2=approved (0|1, optional)
+  users_delete() {
+    local name="${1:-}" approved="${2:-${ADMIN_YES:-0}}" home
+    users_check "$name" existing || return $?
+    users_set_sudo
+    home="$(users_all | awk -F'\t' -v n="$name" '$1 == n { print $3 }')"
+    viz_title "Delete user $name"
+    viz_kv "Home folder" "${home:--} (kept)"
+    if who 2>/dev/null | awk '{ print $1 }' | grep -qx "$name"; then
+      admin_error "$name is logged in right now; log them out first"
+      return "$ADMIN_ERR"
+    fi
+
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      admin_exec "Delete the account, keep the home folder" --approved "$approved" \
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} sysadminctl -deleteUser "$name" -keepHome || return "$ADMIN_ERR"
+    elif command -v userdel >/dev/null 2>&1; then
+      admin_exec "Delete the account, keep the home folder" --approved "$approved" \
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} userdel "$name" || return "$ADMIN_ERR"
+    else
+      admin_exec "Delete the account, keep the home folder" --approved "$approved" \
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} deluser "$name" || return "$ADMIN_ERR"
+    fi
+    [[ "${ADMIN_DRY_RUN:-0}" == 1 ]] && return 0
+    viz_badge ok "user $name deleted; files are still in ${home:-its home folder}"
+    return 0
+  }
+
+  admin_cmd_users() {
+    local is_admin=0 approved="${ADMIN_YES:-0}" arg
+    local -a pos=()
+    for arg in "$@"; do
+      if [[ "$arg" == --admin ]]; then
+        is_admin=1
+      else
+        pos+=("$arg")
+      fi
+    done
+
+    case "${pos[0]:-}" in
+      "")        users_overview ;;
+      add)       users_add "${pos[1]:-}" "$is_admin" "$approved" ;;
+      lock)      users_lock "${pos[1]:-}" lock "$approved" ;;
+      unlock)    users_lock "${pos[1]:-}" unlock "$approved" ;;
+      delete)    users_delete "${pos[1]:-}" "$approved" ;;
+      -h|--help) users_usage ;;
+      *)         admin_error "unknown users action: ${pos[0]}"; users_usage >&2; return "$ADMIN_USAGE" ;;
+    esac
+  }
+fi
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  admin_parse_flags "$@"
+  admin_cmd_users ${ADMIN_ARGS[@]+"${ADMIN_ARGS[@]}"}
+  exit $?
+fi
