@@ -1,19 +1,19 @@
 # os-buddy flow charts
 
 These flow charts show **every decision and branch** in os-buddy, from start to end.
-They match the code in `bin/os-buddy` and `lib/*.sh`.
+They match the code in `bin/os-buddy` and `lib/*/*.sh`.
 
 Related docs: [sequence-diagram.md](sequence-diagram.md) (who talks to whom), [use-case-diagram.md](use-case-diagram.md) (who can do what), [design.md](design.md) (PEAS design).
 
 | # | Chart | Code |
 |---|---|---|
-| 1 | [The whole program, start to end](#1-the-whole-program-start-to-end) | `bin/os-buddy`, `lib/agent.sh` |
+| 1 | [The whole program, start to end](#1-the-whole-program-start-to-end) | `bin/os-buddy`, `lib/ai/agent.sh` |
 | 2 | [How a command is classified](#2-how-a-command-is-classified-allow-ask-or-block) | `policy_check_command` |
 | 3 | [How an action gets approved](#3-how-an-action-gets-approved) | `tools_approve` |
-| 4 | [What each tool does](#4-what-each-tool-does) | `lib/tools.sh` |
+| 4 | [What each tool does](#4-what-each-tool-does) | `lib/ai/tools.sh` |
 | 5 | [Gemini call with retries](#5-gemini-call-with-retries) | `gemini_call` |
-| 6 | [Admin reports](#6-admin-reports-disk-and-health) | `lib/admin*.sh` |
-| 7 | [Where settings come from](#7-where-settings-come-from) | `lib/config.sh` |
+| 6 | [Admin reports](#6-admin-reports-disk-and-health) | `lib/admin/*.sh` |
+| 7 | [Where settings come from](#7-where-settings-come-from) | `lib/core/config.sh` |
 
 ---
 
@@ -70,14 +70,13 @@ flowchart TD
         HasContent -->|yes| Save["save the reply in history, exactly as received"]
         Save --> HasCalls{"reply has tool calls?"}
 
-        HasCalls -->|no| Answer["print the answer on stdout<br/>(Markdown turned into terminal text)"]
+        HasCalls -->|no| Answer["print the answer on stdout<br/>(plain text, as the model wrote it)"]
         Answer --> Cut{"cut off by MAX_TOKENS?"}
         Cut -->|yes| CutWarn["warning: the answer was cut off"]
         Cut -->|no| Done["goal done"]
         CutWarn --> Done
 
-        HasCalls -->|yes| Group["Several risky calls?<br/>ask once: all, none or one by one"]
-        Group --> EachCall["take the next tool call"]
+        HasCalls -->|yes| EachCall["take the next tool call"]
         EachCall --> Dispatch["Run the tool<br/>(charts 2, 3 and 4)"]
         Dispatch --> Same{"same call 3 times<br/>in a row?"}
         Same -->|yes| Nudge["add a note: try a different approach"]
@@ -161,10 +160,7 @@ flowchart TD
 
     D -->|ask| Always{"user already chose<br/>always allow for this<br/>program in this chat?"}
     Always -->|yes| Go
-    Always -->|no| Batch{"user already answered<br/>for a group of calls?"}
-    Batch -->|"all"| Go
-    Batch -->|"none"| Deny
-    Batch -->|"no group answer"| Yes{"--yes flag set?"}
+    Always -->|no| Yes{"--yes flag set?"}
     Yes -->|yes| Go
     Yes -->|no| Human{"human at a terminal?"}
     Human -->|no| Deny
@@ -271,7 +267,7 @@ flowchart TD
     Arg -->|ok| Which{"which report?"}
 
     Which -->|disk| D1["df -P -k<br/>keep only /dev/ disks, skip loop and fake ones"]
-    D1 --> D2["table: mount, device, size, used, free, bar, status"]
+    D1 --> D2["table: mount, device, size, used, free, use %, status"]
     D2 --> Lvl
 
     Which -->|health| H1["collect numbers<br/>Linux: /proc files<br/>macOS: sysctl, vm_stat, ps"]
@@ -289,7 +285,7 @@ flowchart TD
     Crit --> Sum
     Sum["Alerts (disk) or Verdict (health) section<br/>one badge per problem, or all fine"]
     Sum --> P{"disk with a PATH?"}
-    P -->|yes| Top["table of the 10 biggest items in PATH<br/>(du -sk, sorted, with a share bar)"] --> Fin
+    P -->|yes| Top["table of the 10 biggest items in PATH<br/>(du -sk, sorted, with a share %)"] --> Fin
     P -->|no| Fin
     Fin(["exit with the worst status<br/>0 fine, 4 warning, 5 critical"])
 ```

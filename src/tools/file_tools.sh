@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# src/tools/file_tools.sh: low-level file reading, writing, and exact-match
+# editing tools for OS-Buddy.
+#
+# Portable across Linux and macOS.
+
+if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
+  _OSBUDDY_SRC_TOOLS_FILE_LOADED=1
+
+  _TOOLS_FILE_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=src/tools/common.sh
+  source "$_TOOLS_FILE_DIR/common.sh"
+
+  # Direct low-level numbered line reader.
+  #   $1 path   $2 offset (default 1)   $3 limit (default 400)   $4 output file
+  tool_exec_read_file() {
+    local path="$1" offset="${2:-1}" limit="${3:-400}" out_file="$4"
+    awk -v s="$offset" -v e="$(( offset + limit - 1 ))" \
+      'NR >= s && NR <= e { printf "%6d  %s\n", NR, $0 }' "$path" > "$out_file"
+    tools_truncate_file "$out_file"
+  }
+
+  # JSON tool: read_file(path, offset, limit)
+  tool_read_file() {
+    local args="$1" out="$2" path offset limit tmp total
+    tools_has_jq || { tools_error "jq is required for JSON tool dispatch" "$out"; return 1; }
+
+    path="$(jq -r '.path // ""' "$args")"
+    offset="$(jq -r '.offset // 1' "$args")"
+    limit="$(jq -r '.limit // 400' "$args")"
+
+    [[ "$offset" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || {
+      tools_error "offset and limit must be non-negative integers" "$out"
+      return 1
+    }
+    (( offset >= 1 )) || { tools_error "offset must be >= 1" "$out"; return 1; }
+    [[ -n "$path" ]] || { tools_error "path is empty" "$out"; return 1; }
+    [[ -f "$path" ]] || { tools_error "not a file: $path" "$out"; return 1; }
+    [[ -r "$path" ]] || { tools_error "permission denied: $path" "$out"; return 1; }
+
+    tmp="$(mktemp)"
+    tool_exec_read_file "$path" "$offset" "$limit" "$tmp"
+    total="$(wc -l < "$path" | tr -d ' ')"
+    jq -n --rawfile c "$tmp" --argjson total "$total" \
+      '{content: $c, total_lines: $total}' > "$out"
+    rm -f "$tmp"
+    return 0
+  }
+
+  # Direct low-level file writer (creates parent directories if absent).
+  #   $1 path   $2 content string
+  tool_exec_write_file() {
+    local path="$1" content="$2" parent
+    parent="$(dirname "$path")"
+    [[ -d "$parent" ]] || mkdir -p "$parent" 2>/dev/null || return 1
+    printf '%s' "$content" > "$path" 2>/dev/null
+  }
+
+  # JSON tool: write_file(path, content)
+  #   $1 args JSON file   $2 out JSON file   $3 optional approved flag (0|1)
+  tool_write_file() {
+    local args="$1" out="$2" approved="${3:-0}" path parent rc
+    tools_has_jq || { tools_error "jq is required for JSON tool dispatch" "$out"; return 1; }
+
+    path="$(jq -r '.path // ""' "$args")"
+    [[ -n "$path" ]] || { tools_error "path is empty" "$out"; return 1; }
+
+    tools_check_approval "write_file: $path" "$approved"
+    rc=$?
+    if (( rc == 2 )); then
+      tools_error "blocked by policy" "$out"
+      return 2
+    elif (( rc != 0 )); then
+      tools_error "denied by the user" "$out"
+      return 1
+    fi
+
+    parent="$(dirname "$path")"
+    if [[ ! -d "$parent" ]]; then
+      mkdir -p "$parent" 2>/dev/null || {
+        tools_error "cannot write $path (cannot create parent directory)" "$out"
+        return 1
+      }
+    fi
+
+    if jq -j '.content // ""' "$args" > "$path" 2>/dev/null; then
+      jq -n --arg p "$path" '{ok: true, path: $p}' > "$out"
+      return 0
+    else
+      tools_error "cannot write $path (permission or missing folder)" "$out"
+      return 1
+    fi
+  }
+
+  # JSON tool: edit_file(path, old_text, new_text)
+  # Exact literal string replacement; requires old_text to appear exactly once.
+  #   $1 args JSON file   $2 out JSON file   $3 optional approved flag (0|1)
+  tool_edit_file() {
+    local args="$1" out="$2" approved="${3:-0}" path count tmp rc
+    tools_has_jq || { tools_error "jq is required for JSON tool dispatch" "$out"; return 1; }
+
+    path="$(jq -r '.path // ""' "$args")"
+    [[ -n "$path" ]] || { tools_error "path is empty" "$out"; return 1; }
+    [[ -f "$path" ]] || { tools_error "not a file: $path" "$out"; return 1; }
+    [[ -r "$path" ]] || { tools_error "permission denied: $path" "$out"; return 1; }
+
+    count="$(jq -Rs --slurpfile a "$args" '($a[0].old_text // "") as $o
+      | if $o == "" then -1 else (split($o) | length - 1) end' "$path" 2>/dev/null || true)"
+    if [[ -z "$count" ]]; then
+      tools_error "cannot read $path as text" "$out"
+      return 1
+    fi
+    if [[ "$count" == -1 ]]; then
+      tools_error "old_text is empty" "$out"
+      return 1
+    fi
+    if [[ "$count" == 0 ]]; then
+      tools_error "old_text not found in $path" "$out"
+      return 1
+    fi
+    if [[ "$count" != 1 ]]; then
+      tools_error "old_text matches $count times; add more context to make it unique" "$out"
+      return 1
+    fi
+
+    tmp="$(mktemp)"
+    jq -Rsj --slurpfile a "$args" 'split($a[0].old_text) | join($a[0].new_text // "")' "$path" > "$tmp"
+
+    tools_check_approval "edit_file: $path" "$approved"
+    rc=$?
+    if (( rc == 2 )); then
+      rm -f "$tmp"
+      tools_error "blocked by policy" "$out"
+      return 2
+    elif (( rc != 0 )); then
+      rm -f "$tmp"
+      tools_error "denied by the user" "$out"
+      return 1
+    fi
+
+    if cat "$tmp" > "$path" 2>/dev/null; then
+      rm -f "$tmp"
+      jq -n --arg p "$path" '{ok: true, path: $p}' > "$out"
+      return 0
+    else
+      rm -f "$tmp"
+      tools_error "cannot write $path" "$out"
+      return 1
+    fi
+  }
+fi

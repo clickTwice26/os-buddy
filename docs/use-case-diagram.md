@@ -137,7 +137,6 @@ How to read the arrows:
 | When | The policy says **ask**: anything that is not clearly read-only, every `write_file` and `edit_file`, and any private path (`.ssh`, `.env`, keys). |
 | Actors | User |
 | Choices | `y` yes, `n` or Enter no, `a` always allow this program for the rest of the chat (not offered for `sudo`, `rm`, `dd`, `kill`, shells, chained commands, and similar). |
-| Group prompt | If one reply holds 2 or more risky actions, they are shown together: `y` all, `n` none, `o` one by one. |
 | No human | The answer is no, and the model is told "denied by the user". |
 
 ### UC5 Answer a question from the agent
@@ -162,7 +161,7 @@ How to read the arrows:
 |---|---|
 | Command | `os-buddy disk [PATH]` |
 | Actors | User or Script |
-| Result | A table of real disks with a usage bar and status, an alerts section, and with `PATH` the 10 biggest items inside it. |
+| Result | A table of real disks with their use % and status, an alerts section, and with `PATH` the 10 biggest items inside it. |
 | Exit code | 0 fine, 4 a disk is above 70 percent, 5 a disk is above 90 percent, 1 error, 2 bad option. |
 | Notes | No API key and no network. |
 

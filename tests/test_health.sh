@@ -2,7 +2,7 @@
 # tests/test_health.sh: "os-buddy health" numbers and report.
 # The parse_* tests use sample macOS output, so they run on Linux too.
 source "$(dirname "$0")/helpers.sh"
-export LC_ALL=C NO_COLOR=1
+
 load_libs
 
 # Linux memory: used = total - available.

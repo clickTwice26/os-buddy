@@ -6,9 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [Semantic Vers
 ## [Unreleased]
 
 ### Added
-- `os-buddy disk [PATH]`: disk monitoring report with usage bars, alert levels
+- `os-buddy disk [PATH]`: disk monitoring report with use %, alert levels
   (exit code 4 warning, 5 critical) and the biggest items in a folder. Needs no API key.
-- `os-buddy health`: uptime, CPU usage, load, memory, swap and the fullest disk with bars
+- `os-buddy health`: uptime, CPU usage, load, memory, swap and the fullest disk
   and one verdict (exit code 4 warning, 5 critical). Works on Linux (/proc) and macOS
   (sysctl, vm_stat); macOS parsing is tested with sample output.
 - `os-buddy proc`: process summary and top 10 by CPU and memory; `proc find WORD`;
@@ -29,9 +29,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [Semantic Vers
   reports directly, without an AI call.
 - Health alerts above 100% read as "N x what the cores can run".
 - `--yes` and `--dry-run` work for every admin command; changes show the exact command first.
-- `lib/viz.sh`: drawing kit for terminal reports (titles, bars, badges, boxed tables).
-- `lib/render.sh`: chat answers are shown as clean terminal text (headings, bullets,
-  boxed tables, no Markdown symbols or emoji). Piped output stays plain Markdown.
+- `lib/core/report.sh`: plain-text report parts (titles, sections, aligned tables,
+  `[OK]` / `[WARNING]` / `[CRITICAL]` lines).
 
 ### Changed
 - Fewer approval prompts: read-only commands no longer ask, including `2>/dev/null`,
@@ -39,9 +38,12 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [Semantic Vers
   programs (lsblk, lscpu, free, ss, ip, systemctl status, journalctl, smartctl -H, ...).
 - Smarter prompt: `[y]es [n]o [a]lways (this program, this chat) [?] why`, with the
   model's reason. "Always" is never offered for sudo, rm, kill and similar.
-- Several actions in one model reply are listed together: all, none, or one by one.
-- Tool calls are shown as one short dim line each, instead of the full command.
-- System prompt asks for terminal-friendly answers: no intro line, tables for numbers, no emoji.
+- Tool calls are shown as one short line each, instead of the full command.
+- Plain, readable code and output: every file and function has a header comment in the
+  same format, clever one-liners are written out step by step, and the terminal output
+  has no colours, box drawing, bars or Markdown rendering. The AI is asked to answer in
+  plain text. Removed: `lib/core/viz.sh` (replaced by `report.sh`), `lib/ai/render.sh`,
+  and the "approve several actions at once" prompt (each change is now asked on its own).
 
 ## [0.1.0] - 2026-11-12
 

@@ -3,7 +3,7 @@
 [![tests](https://github.com/clickTwice26/os-buddy/actions/workflows/test.yml/badge.svg)](https://github.com/clickTwice26/os-buddy/actions/workflows/test.yml)
 
 Shell scripts that automate system administration: **process management, disk monitoring,
-backup automation, system health monitoring and user management**, each with a clear visual
+backup automation, system health monitoring and user management**, each with a plain-text
 report in the terminal. On top of that, an AI agent (Gemini) can do any other task you
 describe in plain English, behind a safety policy.
 
@@ -41,8 +41,8 @@ exact command and asks first. `--dry-run` shows what would happen; `--yes` appro
 | Task | Command | What you get |
 |---|---|---|
 | Everything | `os-buddy status` | Health table, top 5 processes, users, backups, one verdict |
-| System health | `os-buddy health` | Uptime, CPU, load, memory, swap and fullest disk with bars |
-| Disk monitoring | `os-buddy disk [PATH]` | Every disk with a bar and alert level; biggest items in PATH |
+| System health | `os-buddy health` | Uptime, CPU, load, memory, swap and fullest disk, each with a status |
+| Disk monitoring | `os-buddy disk [PATH]` | Every disk with its use % and alert level; biggest items in PATH |
 | Processes | `os-buddy proc` | Counts by state, top 10 by CPU and by memory, zombie alert |
 | | `os-buddy proc find WORD` | Processes whose command line contains WORD |
 | | `os-buddy proc kill PID [--force]` | Shows it, asks, stops it (never PID 1 or os-buddy) |
@@ -71,8 +71,8 @@ A fixed safety policy written in Bash sits between the model and your system, an
 - **Read-only commands** (`ls`, `df`, `lsblk`, `systemctl status`, ...) run automatically, also
   when chained with `&&`, `||`, `;` or `|` and with `2>/dev/null`.
 - **Changes** (writing files, installing, deleting, ...) ask first and show the AI's reason and
-  the risk: `[y] yes [n] no [a] always allow this program in this chat`. Several changes from
-  one AI reply are listed together (all, none, or one by one).
+  the risk: `[y] yes [n] no [a] always allow this program in this chat`. Each change is asked
+  about on its own.
 - **Dangerous patterns** (`rm -rf /`, `mkfs`, fork bombs, ...) are always blocked, even with `--yes`.
 
 ## CLI
@@ -94,21 +94,25 @@ os-buddy/
 ├── bin/
 │   └── os-buddy              # entry point (the command you run)
 ├── lib/
-│   ├── config.sh
-│   ├── ui.sh
-│   ├── gemini.sh
-│   ├── tools.sh
-│   ├── policy.sh
-│   ├── agent.sh
-│   ├── viz.sh                # drawing kit: titles, bars, badges, boxed tables
-│   ├── render.sh             # shows the AI's Markdown as clean terminal text
-│   ├── admin.sh              # runs admin commands; --yes, --dry-run, ask-then-run
-│   ├── admin_status.sh       # os-buddy status
-│   ├── admin_health.sh       # os-buddy health
-│   ├── admin_disk.sh         # os-buddy disk
-│   ├── admin_proc.sh         # os-buddy proc
-│   ├── admin_backup.sh       # os-buddy backup
-│   └── admin_users.sh        # os-buddy users
+│   ├── load.sh               # loads every file below, in order
+│   ├── core/                 # shared basics
+│   │   ├── ui.sh             # messages and yes/no prompts (stderr)
+│   │   ├── text.sh           # trim, shorten, human_kb, human_age, is_mac
+│   │   ├── config.sh         # config file, environment and flags
+│   │   └── report.sh         # plain-text reports: titles, sections, tables, status lines
+│   ├── admin/                # admin reports: no AI, no API key
+│   │   ├── common.sh         # runs a command; --yes, --dry-run, ask-then-run, alerts
+│   │   ├── status.sh         # os-buddy status
+│   │   ├── health.sh         # os-buddy health
+│   │   ├── disk.sh           # os-buddy disk
+│   │   ├── proc.sh           # os-buddy proc
+│   │   ├── backup.sh         # os-buddy backup
+│   │   └── users.sh          # os-buddy users
+│   └── ai/                   # the AI agent
+│       ├── policy.sh         # safety policy: allow, ask or block
+│       ├── gemini.sh         # one call to the Gemini API, with retries
+│       ├── tools.sh          # the actions the AI can take
+│       └── agent.sh          # the loop: ask the model, run tools, repeat
 ├── share/
 │   ├── system-prompt.txt     # instructions sent to Gemini
 │   └── tools.json            # tool declarations for Gemini
@@ -120,7 +124,6 @@ os-buddy/
 │   ├── test_tools.sh
 │   ├── test_gemini.sh
 │   ├── test_agent.sh
-│   ├── test_render.sh
 │   ├── test_status.sh, test_health.sh, test_disk.sh, test_proc.sh,
 │   │   test_backup.sh, test_users.sh
 │   └── fixtures/
@@ -145,14 +148,14 @@ os-buddy/
 | File | PEAS role | Responsibility |
 |---|---|---|
 | `bin/os-buddy` | Environment | Executable entry point: Bash/OS/dependency checks, flags, chooses chat or one-shot, finds and sources `lib/` relative to its own real location (so it still works through a symlink in `~/.local/bin`) |
-| `lib/config.sh` | Environment | Defaults, then `~/.config/os-buddy/config`, then env vars, then flags |
-| `lib/ui.sh` | Actuator and sensor | Coloured output and approval prompts, disabled when not a TTY |
-| `lib/gemini.sh` | Sensor | Builds the request, calls the API, retries |
-| `lib/agent.sh` | Agent function | The loop, history, stuck detection, trimming |
-| `lib/tools.sh` | Actuators and sensors | Tool implementations |
-| `lib/policy.sh` | Actuator guard | Classifies each action as allow, ask or block |
-| `lib/viz.sh`, `lib/render.sh` | Actuator (display) | Terminal visuals; Markdown answers turned into headings, bullets and boxed tables |
-| `lib/admin*.sh` | Actuators and sensors | The admin commands: status, health, disk, proc, backup, users |
+| `lib/core/config.sh` | Environment | Defaults, then `~/.config/os-buddy/config`, then env vars, then flags |
+| `lib/core/ui.sh` | Actuator and sensor | Plain messages and approval prompts on stderr |
+| `lib/ai/gemini.sh` | Sensor | Builds the request, calls the API, retries |
+| `lib/ai/agent.sh` | Agent function | The loop, history, stuck detection, trimming |
+| `lib/ai/tools.sh` | Actuators and sensors | Tool implementations |
+| `lib/ai/policy.sh` | Actuator guard | Classifies each action as allow, ask or block |
+| `lib/core/report.sh` | Actuator (display) | Plain-text report parts: titles, sections, aligned tables, `[OK]`/`[WARNING]`/`[CRITICAL]` lines |
+| `lib/admin/*.sh` | Actuators and sensors | The admin commands: status, health, disk, proc, backup, users |
 | `share/system-prompt.txt` | Agent function | System prompt text, kept out of Bash strings to avoid quoting bugs |
 | `share/tools.json` | Actuators and sensors | Tool declarations, read directly by `jq` |
 | `tests/run.sh` | Performance | Plain-Bash offline test runner, one test file per area |
