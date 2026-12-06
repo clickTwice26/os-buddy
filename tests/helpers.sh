@@ -11,6 +11,10 @@ FAIL=0
 TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/os-buddy-test.XXXXXX")"
 trap 'rm -rf "$TEST_TMP"' EXIT
 
+# Stabilize test locale and disable terminal ANSI colors in the shared test environment.
+export LC_ALL=C
+export NO_COLOR=1
+
 pass() { PASS=$(( PASS + 1 )); printf '  ok    %s\n' "$1"; }
 fail() { FAIL=$(( FAIL + 1 )); printf '  FAIL  %s\n' "$1"; [[ -n "${2:-}" ]] && printf '        %s\n' "$2"; return 0; }
 

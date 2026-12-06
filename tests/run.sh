@@ -3,6 +3,9 @@
 # Offline: the Gemini API is replaced by tests/fixtures/fake-curl.sh.
 # Usage: bash tests/run.sh   (or: make test)
 
+export LC_ALL=C
+export NO_COLOR=1
+
 cd "$(dirname "$0")" || exit 1
 failed=0
 
