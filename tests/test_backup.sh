@@ -2,7 +2,7 @@
 # tests/test_backup.sh: "os-buddy backup" (backup automation).
 # Uses a temp backup folder and a fake crontab, so nothing real changes.
 source "$(dirname "$0")/helpers.sh"
-export NO_COLOR=1 LC_ALL=C
+
 export OSBUDDY_BACKUP_DIR="$TEST_TMP/backups" OSBUDDY_BACKUP_KEEP=2
 export OSBUDDY_CRONTAB="$TEST_TMP/fakecron"
 cat > "$OSBUDDY_CRONTAB" <<EOF

@@ -4,7 +4,6 @@
 # OSBUDDY_TEST_REAL_USERS=1 and root (the CI containers), it also really
 # adds, locks, unlocks and deletes a throwaway user.
 source "$(dirname "$0")/helpers.sh"
-export NO_COLOR=1 LC_ALL=C
 
 out="$("$OSBUDDY" users)"; rc=$?
 assert_eq 0 "$rc" "overview runs"
