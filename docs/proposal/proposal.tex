@@ -1,83 +1,87 @@
 % =============================================================================
-%  Project Proposal -- OS-Buddy
-%  Cover and design follow the "Cubicle - Project Report" (plain
-%  black headings, grey-header tables, DIU cover page). Font: Onest.
-%  Build:  xelatex proposal.tex   (run twice so cross-references resolve)
-%  Edit the "Project details" and "Team" blocks below; everything else follows.
+%  Project Proposal -- os-buddy
+%  Build:  tectonic proposal.tex   (or: xelatex proposal.tex)
 % =============================================================================
 \documentclass[11pt,a4paper]{article}
 
-% ---------- Font: Onest for everything (text, code, e-mails) -----------------
-% Onest has no italic, so italic text is the upright font slanted.
-% The font files and their licence (SIL OFL) are in the fonts/ folder.
+% ---------- Fonts: Onest (weight 500 Medium body, 700 Bold) ------------------
 \usepackage{fontspec}
-\setmainfont{Onest-400}[
-  Path=fonts/, Extension=.ttf, Ligatures=TeX,
-  UprightFont=Onest-400, BoldFont=Onest-700,
-  ItalicFont=Onest-400, ItalicFeatures={FakeSlant=0.18},
-  BoldItalicFont=Onest-700, BoldItalicFeatures={FakeSlant=0.18}]
-\setsansfont{Onest-400}[Path=fonts/, Extension=.ttf, BoldFont=Onest-700]
-\setmonofont{Onest-400}[Path=fonts/, Extension=.ttf, BoldFont=Onest-700]
+\defaultfontfeatures{
+  Path = /home/sleepycat/.local/share/fonts/onest/,
+  Extension = .ttf,
+  UprightFont = *-Medium,
+  BoldFont = *-Bold,
+  ItalicFont = *-Medium,
+  ItalicFeatures = {FakeSlant=0.15},
+  BoldItalicFont = *-Bold,
+  BoldItalicFeatures = {FakeSlant=0.15},
+  RawFeature = -calt,
+  Scale = 0.88
+}
+\setmainfont{Onest}
+\setsansfont{Onest}
+\setmonofont{Onest}
 
 % ---------- Layout ----------------------------------------------------------
-\usepackage[a4paper,top=2.5cm,bottom=2.2cm,left=2.5cm,right=2.5cm,nohead]{geometry}
+\usepackage[a4paper,top=2.1cm,bottom=2.0cm,left=2.3cm,right=2.3cm,headheight=14pt]{geometry}
+\usepackage{fancyhdr}
 \usepackage{graphicx}
 \usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning}
 \usepackage{array}
 \usepackage{tabularx}
 \usepackage{caption}
-\usepackage{float}                  % [H]: keep each table where it is written
 \usepackage[hidelinks]{hyperref}
-\usepackage{tikz}                   % use case and sequence diagrams
-\usetikzlibrary{arrows.meta,shapes.geometric}
 
 % ---------- Project details (edit these) ------------------------------------
-\newcommand{\projectname}{OS-Buddy}
-\newcommand{\projectsubtitle}{An Agentic Operating-System Operator in Bash,\\ Designed with the PEAS Model}
+\newcommand{\projectname}{os-buddy}
+\newcommand{\projectsubtitle}{An Intelligent Terminal Assistant for Safe Linux\\ System Administration and Monitoring}
 \newcommand{\coursecode}{CSE324}
 \newcommand{\coursetitle}{Operating Systems Lab}
-\newcommand{\proposaldate}{13 November 2026}
+\newcommand{\proposaldate}{19 November 2026}
 
 % ---------- Team (edit names, IDs, e-mails) ---------------------------------
-\newcommand{\memA}{Mst. Washima Zinat Snigdha}
-\newcommand{\memB}{Umma Iman Monea}
+\newcommand{\memA}{Umme Iman Monea}
+\newcommand{\memB}{Shagato Chowdhury}
 \newcommand{\memC}{Md. Kawsar Ahamed}
-\newcommand{\memD}{Md Himel Ahmed}
-\newcommand{\memE}{Shagato Chowdhury}
+\newcommand{\memD}{Mst. Washima Zinat Snigdha}
+\newcommand{\memE}{Md Himel Ahmed}
 
-\hypersetup{pdftitle={OS-Buddy: Project Proposal},pdfsubject={Group project proposal},
-  pdfkeywords={agentic AI, Bash, Gemini, PEAS, operating system}}
+\hypersetup{pdftitle={os-buddy: Project Proposal},pdfsubject={Group project proposal},
+  pdfkeywords={terminal assistant, Bash, Gemini, PEAS, operating system}}
 
 % ---------- Look and feel (matches the report) ------------------------------
-\setlength{\parindent}{0pt}                  % left-aligned text, a small gap between paragraphs
-\setlength{\parskip}{3pt}
-\renewcommand{\arraystretch}{1.3}          % taller table rows
-\setlength{\tabcolsep}{7pt}                   % more space left and right inside cells
+\setlength{\parindent}{1.5em}
+\setlength{\parskip}{0pt}
+\renewcommand{\arraystretch}{1.15}
 \definecolor{hdrgrey}{gray}{0.90}
-\newcommand{\code}[1]{#1}     % same font as the text
+\definecolor{bodytext}{HTML}{212121}
+\AtBeginDocument{\color{bodytext}}
+\newcommand{\code}[1]{\texttt{\small #1}}
 \captionsetup{font=small,labelfont=bf,skip=4pt}
 
 \makeatletter
 \renewcommand\section{\@startsection{section}{1}{\z@}%
-  {1.6ex \@plus .4ex \@minus .2ex}{0.8ex \@plus .2ex}{\normalfont\large\bfseries}}
+  {1.5ex \@plus .3ex \@minus .2ex}{0.7ex \@plus .2ex}{\normalfont\large\bfseries}}
 \renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
-  {1.2ex \@plus .3ex \@minus .2ex}{0.5ex \@plus .2ex}{\normalfont\normalsize\bfseries}}
+  {1.1ex \@plus .2ex \@minus .2ex}{0.4ex \@plus .2ex}{\normalfont\normalsize\bfseries}}
 \makeatother
 
-\pagestyle{empty}                % no header, no page number
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\projectname: Project Proposal}
+\fancyhead[R]{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
 
 % Grey table header and compact lists
-% The grey fill stops just short of each cell edge, so the vertical borders stay visible.
-\newcommand{\hdrrow}{\rowcolor{hdrgrey}[\dimexpr\tabcolsep-0.4pt\relax][\dimexpr\tabcolsep-0.4pt\relax]}
+\newcommand{\hdrrow}{\rowcolor{hdrgrey}}
 \usepackage{colortbl}
 \newcommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parsep}{0pt}\setlength{\topsep}{2pt}\setlength{\parskip}{0pt}}
 \newcommand{\lead}[1]{\textbf{#1}}
 \newcolumntype{R}[1]{>{\raggedright\arraybackslash}p{#1}}
-\newcolumntype{Y}{>{\raggedright\arraybackslash}X}     % flexible column, left-aligned
 
-\setcounter{secnumdepth}{0}      % headings have no numbers
 \begin{document}
-\raggedright
 
 % =============================================================================
 %  COVER PAGE
@@ -92,22 +96,22 @@
   {\fontsize{40}{44}\selectfont\bfseries \projectname}\\[0.6em]
   {\Large \projectsubtitle}\\[2.2em]
   \rule{\linewidth}{0.5pt}\\[2.2em]
-  {\small A project proposal submitted for \quad \textbf{\coursecode\ \textbar\ \coursetitle}}\\[1.4em]
+  {\small A project proposal submitted for \quad \textbf{\coursecode\ $|$ \coursetitle}}\\[1.4em]
 
   {\small\bfseries SUBMITTED BY}\\[0.3em]
   \begingroup\small
-  \begin{tabular}{|R{4.9cm}|R{2.3cm}|R{5.6cm}|}
+  \begin{tabular}{|p{4.6cm}|p{2.1cm}|p{5.9cm}|}
     \hline
     \hdrrow \textbf{Name} & \textbf{Student ID} & \textbf{Email} \\ \hline
-    \memA & 241-15-811 & {\footnotesize{zinat241-15-811@diu.edu.bd}} \\ \hline
-    \memB & 241-15-540 & {\footnotesize{iman241-15-540@diu.edu.bd}} \\ \hline
-    \memC & 241-15-309 & {\footnotesize{kawsar241-15-309@diu.edu.bd}} \\ \hline
-    \memD & 232-15-675 & {\footnotesize{ahmed2305101675@diu.edu.bd}} \\ \hline
-    \memE & 241-15-331 & {\footnotesize{shagato241-15-331@diu.edu.bd}} \\ \hline
+    \memA & 241-15-540 & {\footnotesize\texttt{iman241-15-540@diu.edu.bd}} \\ \hline
+    \memB & 241-15-331 & {\footnotesize\texttt{shagato241-15-331@diu.edu.bd}} \\ \hline
+    \memD & 241-15-811 & {\footnotesize\texttt{zinat241-15-811@diu.edu.bd}} \\ \hline
+    \memC & 241-15-309 & {\footnotesize\texttt{kawsar241-15-309@diu.edu.bd}} \\ \hline
+    \memE & 232-15-675 & {\footnotesize\texttt{ahmed2305101675@diu.edu.bd}} \\ \hline
   \end{tabular}\\[1.2em]
 
   {\small\bfseries SUPERVISED BY}\\[0.3em]
-  \begin{tabular}{|R{14.4cm}|}
+  \begin{tabular}{|p{\dimexpr 12.6cm+4\tabcolsep+2\arrayrulewidth\relax}|}
     \hline
     \hdrrow \textbf{Ms. Tamanna Sultana} \\ \hline
     Lecturer\\
@@ -121,272 +125,177 @@
 \setcounter{page}{1}
 
 % =============================================================================
-%  BODY
+%  BODY (pages 1--3)
 % =============================================================================
-{\LARGE\bfseries Project Proposal}\\[-0.1em]
-\rule{\linewidth}{0.8pt}\vspace{0.4em}
-
-\section{Title}
-\textbf{\projectname: An Agentic Operating-System Operator in Bash, Designed with the PEAS Model}
-
-\section{Project Statement}
-Our project is based on the following statement from the course project list.
-
-\begin{table}[H]
-\centering
-\small
-\begin{tabularx}{\linewidth}{|Y|}
-\hline
-\hdrrow \textbf{Assigned project: 9. Shell Script based Project} \\ \hline
-Write shell scripts that automate various system administration tasks. These tasks include
-process management, disk monitoring, backup automation, system health monitoring, and user
-management. The complexity of the project can vary based on the tasks performed, ranging from
-simple file handling to more advanced process and network management. \\ \hline
-\end{tabularx}
-\end{table}
-
-\lead{What we plan to do:} We will write one shell script for each task in the statement. We will
-also add one screen that shows everything together. To go further, we will add an AI helper that
-can do other tasks when the user asks for them in plain English. Every script will show clear
-results in the terminal and ask before it changes anything (Table~\ref{tab:statement}).
-
-\begin{table}[H]
-\centering
-\caption{How \projectname\ will cover the project statement.}
-\label{tab:statement}
-\small
-\begin{tabularx}{\linewidth}{|R{3.0cm}|R{3.1cm}|Y|}
-\hline
-\hdrrow \textbf{Task in the statement} & \textbf{Planned command} & \textbf{What it will do} \\ \hline
-Process management & \code{os-buddy proc} & Show running programs, find one by name, and stop it
-  after asking. \\ \hline
-Disk monitoring & \code{os-buddy disk} & Show how full each disk is and warn when it is almost
-  full. \\ \hline
-Backup automation & \code{os-buddy backup} & Save important folders as backup files, check them,
-  restore them, and run backups on a schedule. \\ \hline
-System health monitoring & \code{os-buddy health}, \code{os-buddy status} & Show the CPU, memory,
-  disk and uptime in one easy report with a simple verdict. \\ \hline
-User management & \code{os-buddy users} & List, add, lock and remove user accounts, while
-  protecting important accounts. \\ \hline
-Simple files up to advanced process and network management & AI helper: \code{os-buddy "goal"} &
-  Do other tasks written in plain English, such as finding files or checking running programs,
-  following safety rules. \\ \hline
-\end{tabularx}
-\end{table}
-
 \section{Description}
-Using a Unix system means remembering many commands and knowing which ones are risky.
-\lead{\projectname} will make this easier. The user will describe a goal in plain English, such
-as ``find the biggest files in this folder''. The AI helper will choose the steps, carry them
-out, check the results, and keep going until the goal is done, or say clearly that it could not
-do it. It will be written in Bash and will use Google's Gemini AI to choose each step.
+\lead{Motivation and what we are building:} Many students fear using the terminal or command prompt because they find it hard to understand or memorize shell commands and flags. Even though Linux is the most secure operating system, most students still prefer Windows because they think Linux is all about typing hard commands. We built \projectname\ as a full-time terminal assistant for people who fear commands, helping them use Linux comfortably while handling, seeing, and understanding all system administrative tasks and machine states efficiently and precisely. A user simply types a goal in plain English, such as ``find the three largest files here,'' and the Bash assistant uses Google's Gemini API to plan steps, run commands, edit files, and check every result until done.
 
-\lead{A safety layer will sit between the AI and the computer:} Safe commands that only read
-information will run on their own, anything that changes something will ask the user first, and
-dangerous commands will always be blocked. \projectname\ will work on Linux and similar
-systems, either as a chat or as a single command for one task. The admin scripts in
-Table~\ref{tab:statement} will work without any AI.
+\lead{Built-in administration and safety control:} Alongside the AI assistant, \projectname\ includes six built-in administration commands (\code{status}, \code{health}, \code{disk}, \code{proc}, \code{backup}, and \code{users}) that show the exact state of the machine through clean tables, usage bars, and warning badges without needing an API key or internet access. When the AI runs, a fixed Bash safety policy checks every action first: safe read-only checks run automatically, any system change shows the exact command and asks for user approval first, and dangerous commands like \code{rm -rf /} are always blocked so students can learn Linux safely.
 
-\section{Problem and Objectives}
-AI tools can suggest shell commands, but running them without checking can be unsafe, and most
-chat tools leave the checking to the user. This project will build a helper that completes
-tasks while keeping the user in control. Our objectives are:
+\subsection{Problem and Objectives}
+New Linux users face two common problems: typing commands by hand is risky because one wrong flag can damage files, and copying commands from a web chat leaves the user to check if they worked. Everyday tasks like checking processes, disks, backups, and users also require many separate tools (\code{ps}, \code{df}, \code{du}, \code{tar}, \code{sha256sum}, \code{crontab}, \code{useradd}) whose raw output is hard to read. Our main objectives are:
 \begin{itemize}\tightlist
-  \item an AI helper that plans a task, does it and checks the result;
-  \item safety rules that decide what runs freely, what needs approval and what is blocked;
-  \item simple admin scripts for the five tasks, which work without AI;
-  \item a reliable connection to the Gemini AI that keeps the secret key safe;
-  \item tests that show everything works on Mac and Linux.
+  \item a working plan, act, observe, and verify AI agent loop in Bash for chat and one-shot goals;
+  \item six visual admin modules (\code{status}, \code{health}, \code{disk}, \code{proc}, \code{backup}, \code{users}) linked via \code{system\_report};
+  \item a three-level Bash safety policy (\code{allow}, \code{ask}, \code{block}) with approval prompts and zero bypasses;
+  \item reliable Gemini API calls with automatic retries, output size limits, and API key protection;
+  \item an offline automated test suite and continuous integration on macOS and seven Linux setups.
 \end{itemize}
 
 \section{Design Approach and Scope}
-We will describe the helper with the PEAS model (Table~\ref{tab:peas}), which lists what the
-helper aims for, where it works, what it can do and what it can sense. The code will be split
-into small parts that each do one job, so it is easy to read and change.
-\emph{Out of scope:} running directly on Windows, a graphical interface, and any change made
-without the user's approval.
+We designed \projectname\ around the PEAS (Performance, Environment, Actuators, Sensors) agent model (Table~\ref{tab:peas}) and the use case flow in Figure~\ref{fig:usecase}. The AI works as a goal-based, model-based agent that keeps its conversation history as its working memory. The codebase has an entry script (\code{bin/os-buddy}), focused scripts in \code{lib/} (\code{agent.sh}, \code{gemini.sh}, \code{policy.sh}, \code{tools.sh}, \code{ui.sh}, \code{viz.sh}, \code{render.sh}, \code{admin*.sh}), and data files in \code{share/}.
 
-\begin{table}[H]
+\begin{table}[!htbp]
 \centering
-\caption{PEAS summary of \projectname.}
+\caption{PEAS specification of \projectname.}
 \label{tab:peas}
 \small
-\begin{tabularx}{\linewidth}{@{}|>{\bfseries}p{2.2cm}|Y|@{}}
+\begin{tabularx}{\linewidth}{@{}|>{\bfseries}p{2.2cm}|X|@{}}
 \hline
 \hdrrow Component & \textbf{Specification} \\ \hline
-Performance & Finish the task correctly, follow the safety rules, recover from mistakes, and stop
-  after a reasonable number of steps. \\ \hline
-Environment & A Linux or Unix computer, a person at the terminal, and the Gemini AI service. \\ \hline
-Actuators & Run commands, read and write files, ask the user questions, and run the admin scripts,
-  always through the safety rules. \\ \hline
-Sensors & What commands print, file contents, facts about the computer, and the user's replies. \\ \hline
+Performance & Completes goals with verification; zero policy bypasses or unapproved changes; recovers from failed commands; max 30 steps; handles API errors; clear exit codes (0 to 5). \\ \hline
+Environment & Local Linux or macOS machine, a user at a terminal (or a script or cron job), the Gemini API, and untrusted file or command text; partially observable, dynamic, and sequential. \\ \hline
+Actuators & Six AI tools (\code{run\_command}, \code{read\_file}, \code{write\_file}, \code{edit\_file}, \code{system\_report}, \code{ask\_user}), six built-in admin modules, formatted terminal visuals, and exit codes, all guarded by policy. \\ \hline
+Sensors & Command output (\code{stdout}, \code{stderr}), exit codes, timeouts, numbered file lines, live system reports, startup machine facts, Gemini API responses, and user approvals or answers. \\ \hline
 \end{tabularx}
 \end{table}
 
-\section{How the Agent Works}
-Figure~\ref{fig:usecase} shows who uses \projectname\ and what they can do. The user gives a goal,
-approves or denies changes, and answers questions. The Gemini AI only plans; the computer is only
-touched through the safety rules. The admin scripts need neither the AI nor a network.
+\lead{How the agent loop works:} When a user enters a goal in chat or one-shot mode (\code{os-buddy "goal"}), \code{lib/agent.sh} saves it to a temporary JSON history file and runs a loop for up to 30 steps. In each step, \code{lib/gemini.sh} sends the history, machine facts (OS, shell, folder, user), and tool definitions to Gemini (\code{gemini-3.6-flash} by default). When Gemini replies with a final answer, \code{lib/render.sh} formats the Markdown into clean terminal headings, bullets, and tables. When Gemini asks to use tools, \code{lib/tools.sh} checks each request against the safety policy, runs approved actions, caps any output at 16~KB, and returns all results so Gemini can verify if the step worked.
 
-\begin{figure}[!t]
+\newpage
+\begin{figure}[!htbp]
 \centering
-\resizebox{\linewidth}{!}{%
 \begin{tikzpicture}[
-  font=\footnotesize,
-  uc/.style={ellipse,draw,align=center,inner sep=1pt,minimum height=1.0cm},
-  act/.style={font=\footnotesize,align=center},
-  inc/.style={-{Stealth[length=2mm]},dashed},
-  lbl/.style={midway,fill=white,font=\scriptsize\itshape,inner sep=1pt}]
-% stick figure at (x,y); body centre is the connection point
-\newcommand{\actor}[4]{%
-  \draw (#1,#2+0.55) circle (0.17);
-  \draw (#1,#2+0.38) -- (#1,#2-0.15) (#1-0.28,#2+0.22) -- (#1+0.28,#2+0.22)
-        (#1,#2-0.15) -- (#1-0.22,#2-0.62) (#1,#2-0.15) -- (#1+0.22,#2-0.62);
-  \node[act] at (#1,#2-1.05) {#3};
-  \coordinate (#4) at (#1,#2+0.1);}
-% system boundary
-\draw[thick] (2.0,-3.5) rectangle (13.9,6.6);
-\node[anchor=north west,font=\small\bfseries] at (2.1,6.55) {\projectname\ system};
-% use cases the user starts
-\node[uc,minimum width=4.4cm] (chat)  at (4.6, 5.3) {Chat with memory};
-\node[uc,minimum width=4.4cm] (goal)  at (4.6, 3.5) {\textbf{Give a goal in plain English}\\[-1pt]\scriptsize(AI helper)};
-\node[uc,minimum width=4.4cm] (ask)   at (4.6, 1.7) {Answer a question\\[-1pt]\scriptsize from the helper};
-\node[uc,minimum width=4.4cm] (appr)  at (4.6,-0.1) {Approve or deny a change};
-\node[uc,minimum width=4.4cm] (admin) at (4.6,-2.3) {Run an admin task\\[-1pt]\scriptsize proc, disk, backup, health, users};
-% built-in steps
-\node[uc,minimum width=3.7cm] (plan)  at (11.3, 5.2) {Plan the next step};
-\node[uc,minimum width=3.7cm] (run)   at (11.3, 3.2) {Run a command, read or\\[-1pt]edit a file};
-\node[uc,minimum width=3.7cm] (safe)  at (11.3, 0.7) {Check the safety rules};
-% actors
-\actor{0.9}{1.9}{User}{user}
-\actor{0.7}{-2.9}{Scheduler\\(cron)}{cron}
-\actor{15.1}{5.0}{Gemini AI\\(external)}{gem}
-\actor{15.1}{0.0}{Operating\\system}{os}
-% actor to use case
-\foreach \u in {chat,goal,ask,appr,admin} {\draw (user) -- (\u.west);}
-\draw (cron) -- (admin.west);
-\draw (plan.east) -- (gem);
-\draw (run.east) -- (os);
-\draw (admin.east) -- (os);
-% include / extend
-\draw[inc] (chat) -- (goal) node[midway,right,font=\scriptsize\itshape,inner sep=2pt] {include};
-\draw[inc] (ask)  -- (goal) node[midway,right,font=\scriptsize\itshape,inner sep=2pt] {extend};
-\draw[inc] (goal.north east) -- (plan.west) node[lbl,pos=0.5] {include};
-\draw[inc] (goal.east) -- (run.west) node[lbl,pos=0.5] {include};
-\draw[inc] (goal.south east) -- (safe.north west) node[lbl,pos=0.45] {include};
-\draw[inc] (appr.east) -- (safe.south west) node[lbl,pos=0.5] {extend};
-\end{tikzpicture}}
-\caption{Use case diagram of \projectname. Dashed arrows are \emph{include} (always done)
-  and \emph{extend} (only when needed, for example approval is asked only when the safety rules
-  say ``ask'').}
+  >=Stealth,
+  uc/.style={ellipse, draw=bodytext, line width=0.5pt, fill=white, minimum width=3.65cm, minimum height=0.72cm, align=center, font=\scriptsize, inner sep=1pt},
+  gate/.style={ellipse, draw=bodytext, line width=0.6pt, fill=hdrgrey, minimum width=3.65cm, minimum height=0.72cm, align=center, font=\scriptsize\bfseries, inner sep=1pt},
+  actorbox/.style={rectangle, rounded corners=2pt, draw=bodytext, line width=0.5pt, fill=hdrgrey, minimum width=2.05cm, minimum height=0.68cm, align=center, font=\scriptsize\bfseries, inner sep=2pt}
+]
+  \draw[line width=0.6pt, fill=gray!4] (-4.90,-1.56) rectangle (4.90,1.82);
+  \node[font=\scriptsize\bfseries, anchor=north] at (0,1.76) {os-buddy System Boundary};
+
+  \node[uc] (uc1) at (-2.62, 0.98) {Give Goal in Plain English\\[0.5pt]{\tiny (\texttt{os-buddy} chat / one-shot)}};
+  \node[uc] (uc2) at (-2.62, 0.0) {Manage System Tasks\\[0.5pt]{\tiny (\texttt{proc}, \texttt{backup}, \texttt{users})}};
+  \node[uc] (uc3) at (-2.62, -0.98) {View System Reports\\[0.5pt]{\tiny (\texttt{status}, \texttt{health}, \texttt{disk})}};
+
+  \node[uc] (uc4) at (2.62, 0.98) {Plan Steps \& Call AI Tools\\[0.5pt]{\tiny (shell, file \& report tools)}};
+  \node[gate] (uc5) at (2.62, 0.0) {Bash Safety Policy Gate\\[0.5pt]{\tiny (\texttt{allow} / \texttt{ask} / \texttt{block})}};
+  \node[uc] (uc6) at (2.62, -0.98) {Collect Live OS State\\[0.5pt]{\tiny (read-only metrics \& alerts)}};
+
+  \begin{scope}[shift={(-6.30,0.1)}]
+    \draw[line width=0.6pt] (0,0.44) circle (0.14cm);
+    \draw[line width=0.6pt] (0,0.30) -- (0,-0.12);
+    \draw[line width=0.6pt] (-0.22,0.15) -- (0.22,0.15);
+    \draw[line width=0.6pt] (0,-0.12) -- (-0.18,-0.42);
+    \draw[line width=0.6pt] (0,-0.12) -- (0.18,-0.42);
+    \node[font=\scriptsize\bfseries, align=center, anchor=north] at (0,-0.45) {Student /\\Terminal User};
+  \end{scope}
+
+  \node[actorbox] (gemini) at (6.42, 0.98) {Google\\Gemini API};
+  \node[actorbox] (hostos) at (6.42, -0.49) {Linux / macOS\\Host System};
+
+  \draw[line width=0.5pt] (-5.65, 0.35) -- (uc1.west);
+  \draw[line width=0.5pt] (-5.65, 0.0) -- (uc2.west);
+  \draw[line width=0.5pt] (-5.65, -0.35) -- (uc3.west);
+
+  \draw[line width=0.5pt, dashed, ->] (uc1.east) -- node[above, font=\tiny] {\guillemotleft include\guillemotright} (uc4.west);
+  \draw[line width=0.5pt, dashed, ->] (uc2.east) -- node[above, font=\tiny] {\guillemotleft include\guillemotright} (uc5.west);
+  \draw[line width=0.5pt, dashed, ->] (uc3.east) -- node[above, font=\tiny] {\guillemotleft include\guillemotright} (uc6.west);
+  \draw[line width=0.5pt, dashed, ->] (uc4.south) -- (uc5.north);
+
+  \draw[line width=0.5pt, <->] (uc4.east) -- (gemini.west);
+  \draw[line width=0.5pt, ->] (uc5.east) -- (hostos.north west);
+  \draw[line width=0.5pt, ->] (uc6.east) -- (hostos.south west);
+\end{tikzpicture}
+\caption{Use case diagram of \projectname\ showing user actions, the Bash safety gate, Gemini API, and host OS.}
 \label{fig:usecase}
+\vspace{-0.4em}
 \end{figure}
 
-Figure~\ref{fig:sequence} follows one goal from the first word the user types to the final answer.
-The helper repeats a short loop. It asks Gemini what to do next, checks the chosen action with the
-safety rules, runs it only if allowed, and sends the result back to Gemini. The loop ends when Gemini
-answers without asking for another action, which is how the goal is reached. If an action is blocked
-or denied, Gemini is told and must choose another way. The loop also stops with a clear message
-after 30 steps.
+\lead{How the safety policy protects the user:} Located in \code{lib/policy.sh}, the safety filter checks every action before it runs and defaults to asking the user whenever a command is not known to be safe:
+\begin{itemize}\tightlist
+  \item \textbf{Allow automatically:} Simple commands and pipelines built only from safe read-only tools (\code{ls}, \code{cat}, \code{head}, \code{tail}, \code{grep}, \code{df}, \code{du}, \code{ps}, \code{free}, \code{uptime}, \code{lsblk}, \code{systemctl status}, \code{git status}, \code{git diff}) run right away when they contain no file redirects, command substitutions, or background jobs.
+  \item \textbf{Ask the user:} Commands that modify the system, use \code{sudo} or redirects, write or edit files, or read private paths (\code{.ssh}, \code{.aws}, \code{.gnupg}, \code{.env}, private keys, \code{/etc/shadow}) pause and display the exact command, the AI's reason, and the risk level (\code{[y] yes}, \code{[n] no}, \code{[a] always allow in this chat}).
+  \item \textbf{Block always:} Harmful patterns such as \code{rm -rf} on \code{/}, \code{\~}, or system folders, \code{mkfs}, direct writes to disk devices (\code{dd of=/dev/...}), recursive permission changes on \code{/}, and fork bombs are always blocked, even if \code{-{}-yes} is passed.
+\end{itemize}
 
-\clearpage
-\begin{figure}[p]
+\lead{How system administration tasks and states are handled:} So users can inspect and manage their computer without memorizing commands, \code{lib/admin*.sh} and \code{lib/viz.sh} provide six built-in admin modules (Table~\ref{tab:features}). Any command that changes the system shows the exact shell command first, supports \code{-{}-dry-run} for safe testing, and asks for confirmation. Health and disk reports compare usage against warning (70\%) and critical (90\%) thresholds and return exit codes \code{0} (normal), \code{4} (warning), or \code{5} (critical) for automated scripts.
+
+\begin{table}[!htbp]
 \centering
-\vspace*{\fill}
-\resizebox{\linewidth}{!}{%
-\begin{tikzpicture}[
-  yscale=1.3,
-  font=\footnotesize,
-  part/.style={draw,fill=hdrgrey,align=center,minimum width=2.5cm,minimum height=0.95cm,inner sep=2pt},
-  call/.style={-{Stealth[length=2mm]}},
-  ret/.style={-{Stealth[length=2mm]},dashed},
-  frame/.style={thin},
-  tag/.style={anchor=north west,draw,fill=white,font=\scriptsize\bfseries,inner sep=2pt}]
-\def\xU{1.3}\def\xA{4.7}\def\xG{8.1}\def\xP{11.5}\def\xC{14.7}\def\yEnd{-17.6}
-\newcommand{\msg}[5]{\draw[#4] (#2,#1) -- (#3,#1)
-  node[midway,above,font=\scriptsize,inner sep=1.5pt,align=center] {#5};}
-% participants and lifelines
-\node[part] at (\xU,0) {User};
-\node[part] at (\xA,0) {\projectname\\[-1pt]\scriptsize(agent loop)};
-\node[part] at (\xG,0) {Gemini AI\\[-1pt]\scriptsize(plans only)};
-\node[part] at (\xP,0) {Safety rules};
-\node[part] at (\xC,0) {Computer\\[-1pt]\scriptsize(tools, OS)};
-\foreach \x in {\xU,\xA,\xG,\xP,\xC} {\draw[dashed,gray] (\x,-0.475) -- (\x,\yEnd);}
-% 1 goal
-\msg{-1.5}{\xU}{\xA}{call}{1~~``find the 3 largest files''}
-% loop frame
-\draw[frame] (0.1,-2.2) rectangle (15.95,-16.2);
-\node[tag] at (0.1,-2.2) {loop};
-\node[anchor=west,fill=white,font=\scriptsize,inner sep=1pt] at (1.0,-2.45) {[until Gemini gives a final answer, at most 30 steps]};
-% 2-3 ask Gemini
-\msg{-3.4}{\xA}{\xG}{call}{2~~goal, history, tools}
-\msg{-4.3}{\xG}{\xA}{ret}{3~~tool call}
-\node[draw,fill=white,font=\scriptsize,inner sep=2pt,anchor=west] at (\xA+0.2,-4.9)
-  {run\_command: du -ak . \textbar\ sort -rn \textbar\ head -3};
-% 4-5 safety
-\msg{-5.8}{\xA}{\xP}{call}{4~~check the command}
-\msg{-6.6}{\xP}{\xA}{ret}{5~~allow, ask or block}
-% alt frame
-\draw[frame] (0.4,-7.1) rectangle (15.7,-13.7);
-\node[tag] at (0.4,-7.1) {alt};
-\node[anchor=west,fill=white,font=\scriptsize,inner sep=1pt] at (1.3,-7.35) {[allow: it only reads information]};
-\msg{-8.2}{\xA}{\xC}{call}{6~~run the command}
-\msg{-9.0}{\xC}{\xA}{ret}{7~~output and exit code}
-\draw[dashed] (0.4,-9.5) -- (15.7,-9.5);
-\node[anchor=west,fill=white,font=\scriptsize,inner sep=1pt] at (0.55,-9.75) {[ask: it would change something]};
-\msg{-10.5}{\xA}{\xU}{call}{approve this action?}
-\msg{-11.2}{\xU}{\xA}{ret}{yes or no}
-\node[draw,fill=white,font=\scriptsize,inner sep=2pt,anchor=west] at (\xA+0.2,-11.85)
-  {yes: run it as in 6--7. no: report ``denied''};
-\draw[dashed] (0.4,-12.35) -- (15.7,-12.35);
-\node[anchor=west,fill=white,font=\scriptsize,inner sep=1pt] at (0.55,-12.6) {[block: dangerous, never allowed]};
-\msg{-13.4}{\xA}{\xG}{call}{blocked, try again}
-% 8 result back
-\msg{-14.8}{\xA}{\xG}{call}{8~~result sent back}
-% 9 final answer
-\msg{-15.7}{\xG}{\xA}{ret}{9~~final answer, no tool call}
-% 10 answer
-\msg{-17.0}{\xA}{\xU}{ret}{10~~answer shown, exit 0}
-\end{tikzpicture}}
-\caption{Sequence diagram of one goal. Gemini only chooses actions; every action passes the safety
-  rules before it reaches the computer, and each result goes back to Gemini until the goal is reached.}
-\label{fig:sequence}
-\vspace*{\fill}
-\end{figure}
+\caption{Summary of \projectname\ administration commands and AI agent tools.}
+\label{tab:features}
+\small
+\begin{tabularx}{\linewidth}{@{}|>{\bfseries}p{2.7cm}|p{2.1cm}|X|@{}}
+\hline
+\hdrrow Command / Tool & \textbf{Category} & \textbf{How it helps the user} \\ \hline
+\code{os-buddy status} & Admin report & Single dashboard showing OS facts, health bars, top 5 CPU processes, user counts, backup age, and one overall system status. \\ \hline
+\code{os-buddy health} & Admin report & Shows uptime, CPU usage, system load, RAM, swap, and fullest disk with visual bars and status badges (\code{ok}, \code{warn}, \code{crit}). \\ \hline
+\code{os-buddy disk} & Admin report & Lists real disks with size, used and free space, usage bars, and alerts, plus the 10 largest items inside an optional folder path. \\ \hline
+\code{os-buddy proc} & Admin module & Counts processes by state, lists top 10 by CPU and memory, flags zombie processes, searches by name (\code{find}), and stops processes (\code{kill}). \\ \hline
+\code{os-buddy backup} & Admin module & Creates \code{.tar.gz} backups with SHA-256 checksums, keeps the 7 newest copies, verifies integrity, restores files safely, and sets cron jobs. \\ \hline
+\code{os-buddy users} & Admin module & Lists human accounts, admin users, active logins, and login history; adds, locks, unlocks, or removes users via \code{sudo} while protecting \code{root}. \\ \hline
+Shell \& file tools & AI agent tools & \code{run\_command} (120~s timeout), \code{read\_file} (numbered lines), \code{write\_file} (preview), and \code{edit\_file} (diff view), all checked by policy. \\ \hline
+Report \& prompt & AI agent tools & \code{system\_report} gives the AI instant read-only access to all six admin reports; \code{ask\_user} asks the user whenever a goal needs clarification. \\ \hline
+\end{tabularx}
+\end{table}
 
-\clearpage
+\lead{Platform requirements and scope:} Runs on Linux and macOS (Bash~4.4+, \code{curl}, \code{jq}) without GNU-only flags across Ubuntu, Debian, Fedora, Alpine, and macOS. \emph{Out of scope:} native Windows support, a graphical desktop app, and making system changes without user approval.
+
+\newpage
 \section{Team Contributions}
-The project will be done by a group of five. Each member will take one main area, so everyone
-can work at the same time.
+The project is built by a team of five students. The codebase is split into clear modules so each member owns a dedicated part of the system and can develop and test it independently (Table~\ref{tab:team}).
 
-\begin{table}[H]
+\begin{table}[!htbp]
 \centering
 \caption{Division of work within the group.}
 \label{tab:team}
 \small
-\begin{tabularx}{\linewidth}{@{}|R{3.3cm}|R{3.6cm}|Y|@{}}
+\begin{tabularx}{\linewidth}{@{}|R{3.6cm}|R{3.2cm}|>{\raggedright\arraybackslash}X|@{}}
 \hline
-\hdrrow \textbf{Member} & \textbf{Main area} & \textbf{What they will do} \\ \hline
-\memB & Overall design and AI helper & Plan the design, build the main AI helper and the start of
-  the program \\ \hline
-\memC & Tools and admin scripts & Build the actions the helper can take and the admin scripts \\ \hline
-\memE & Gemini connection & Connect to the Gemini AI and write its instructions \\ \hline
-\memA & Safety rules & Write the safety rules and the approval questions \\ \hline
-\memD & Testing and documents & Write the tests, set up automatic checks, and prepare the
-  project documents \\ \hline
+\hdrrow \textbf{Member} & \textbf{Primary role} & \textbf{Principal contribution} \\ \hline
+\memA & AI \& Config Lead & Gemini API client and retries (\code{lib/gemini.sh}), tool schemas (\code{share/tools.json}), system prompt, config loader (\code{lib/config.sh}), key security \\ \hline
+\memB & Architecture \& Core Lead & PEAS design, \code{bin/os-buddy}, chat and one-shot modes, 30-step agent loop (\code{lib/agent.sh}), stuck detection, history trimming \\ \hline
+\memD & Security \& Policy Lead & Three-level classifier (\code{lib/policy.sh}), destructive command blocking, sensitive path rules, approval prompts, secret-scanning Git hook \\ \hline
+\memC & Admin \& Tool Lead & Agent tools (\code{lib/tools.sh}), visual kit and renderer (\code{lib/viz.sh}, \code{render.sh}), admin modules (\code{status}, \code{health}, \code{disk}, \code{proc}, \code{backup}, \code{users}) \\ \hline
+\memE & QA, CI \& Docs Lead & Offline test runner (\code{tests/run.sh}) and fixtures, GitHub Actions CI on macOS and 7 Linux setups, ShellCheck, README, diagrams, proposal \\ \hline
 \multicolumn{3}{|l|}{\cellcolor{hdrgrey}\textbf{Shared by the whole group}} \\ \hline
-\multicolumn{3}{|l|}{Planning, design decisions, checking each other's work, demonstration} \\ \hline
+\multicolumn{3}{|l|}{Requirements analysis, PEAS design review, cross-platform testing, code review, live demonstration} \\ \hline
 \end{tabularx}
 \end{table}
+
+\section{Plan and Expected Outcome}
+\begin{table}[!htbp]
+\centering
+\caption{Planned two-week project schedule.}
+\label{tab:plan}
+\small
+\begin{tabularx}{\linewidth}{@{}|R{1.8cm}|>{\raggedright\arraybackslash}X|R{4.6cm}|@{}}
+\hline
+\hdrrow \textbf{Timeline} & \textbf{Milestone} & \textbf{Lead} \\ \hline
+Days 1--3 & Problem analysis, PEAS design, repository setup, config loader, and CLI entry point & \memB, \memA \\ \hline
+Days 4--7 & Gemini API client with retries, tool schemas, system prompt, and core 30-step agent loop & \memA, \memB \\ \hline
+Days 8--11 & Bash safety policy, file and shell tools, visual terminal UI kit, and all six admin modules & \memC, \memD \\ \hline
+Days 12--14 & AI \code{system\_report} integration, offline test suite, multi-OS CI pipeline, docs, and demo & \memE, all \\ \hline
+\end{tabularx}
+\end{table}
+
+\lead{Expected outcome and verification:} The finished project provides the \code{os-buddy} command, an installer (\code{install.sh}), complete documentation and diagrams, and an offline test suite (\code{bash tests/run.sh}). Every PEAS goal is verified by automated tests: mock scenarios test task completion and error recovery, a policy table checks safe, risky, and blocked commands, admin tests verify all six modules, and GitHub Actions runs all tests and ShellCheck on macOS~15 and seven Linux setups.
+
+\lead{Risk handling:} Four main risks are handled by design:
+\begin{enumerate}\tightlist
+  \item Unsafe AI commands are caught by the Bash policy, which blocks destructive commands and asks before any change.
+  \item Harmful instructions inside files are treated strictly as text data and still need user approval.
+  \item Admin mistakes are prevented by SHA-256 checks before restore, protection of \code{root} and critical PIDs, and \code{-{}-dry-run} previews.
+  \item API outages use automatic retries while all six admin modules work offline.
+\end{enumerate}
 
 \section*{References}
 \begingroup\small
 \begin{enumerate}\tightlist
   \item S.~Russell and P.~Norvig, \emph{Artificial Intelligence: A Modern Approach}, 4th ed., Pearson, 2020.
-  \item Google AI for Developers, ``Gemini API documentation: Function calling,''
-    \href{https://ai.google.dev/gemini-api/docs/function-calling}{https://ai.google.dev/gemini-api/docs/function-calling}.
-  \item GNU Project, \emph{Bash Reference Manual},
-    \href{https://www.gnu.org/software/bash/manual/}{https://www.gnu.org/software/bash/manual/}.
+  \item Google AI for Developers, ``Gemini API: Function calling,'' \texttt{ai.google.dev}.
+  \item GNU Project, \emph{Bash Reference Manual}, \texttt{gnu.org/software/bash}.
 \end{enumerate}
 \endgroup
 
