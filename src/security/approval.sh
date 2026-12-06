@@ -1,0 +1,206 @@
+# =====================================================================
+# src/security/approval.sh
+#
+# Purpose:
+#   User-approval prompt mechanism and execution gate that sits between
+#   the AI planner and the OS, enforcing verdicts from policy.sh:
+#
+#     ALLOW   Proceeds without prompting (exit 0)
+#     ASK     Prompts the user via [y/N] on stderr (exit 0=yes, 1=no)
+#     BLOCK   Hard-denied immediately, never promptable/bypassable (exit 2)
+#
+#   All prompts and diagnostics go to stderr so stdout remains clean
+#   for command output or agent responses.
+#
+# Usage:
+#   source "src/security/policy.sh"
+#   source "src/security/approval.sh"
+#   authorize_action "chmod 600 secret.txt" "Lock down permissions"
+# =====================================================================
+
+[[ -n "${_OSBUDDY_SECURITY_APPROVAL_LOADED:-}" ]] && return 0
+_OSBUDDY_SECURITY_APPROVAL_LOADED=1
+
+# Ensure policy.sh is available if approval.sh is sourced standalone.
+if ! declare -F check_safety > /dev/null 2>&1; then
+  _SECURITY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=policy.sh
+  source "$_SECURITY_DIR/policy.sh"
+  unset _SECURITY_DIR
+fi
+
+# Session-scoped allowlist for actions the user marked "always allow".
+declare -gA SECURITY_ALWAYS_ALLOW=()
+
+# ---------------------------------------------------------------------
+# approval_reset_session
+#   Clears all session-level "always allow" approvals.
+# ---------------------------------------------------------------------
+approval_reset_session() {
+  SECURITY_ALWAYS_ALLOW=()
+}
+
+# ---------------------------------------------------------------------
+# approval_is_interactive
+#   Returns 0 when an interactive terminal prompt can be answered by a
+#   human (stdin and stderr attached to a TTY).
+#   Set SECURITY_NON_INTERACTIVE=1 (or OSBUDDY_NON_INTERACTIVE=1) to
+#   force non-interactive denial, or SECURITY_ALLOW_PIPED_PROMPT=1 in
+#   controlled unit tests reading answers from piped stdin.
+# ---------------------------------------------------------------------
+approval_is_interactive() {
+  if [[ "${SECURITY_NON_INTERACTIVE:-0}" == 1 || "${OSBUDDY_NON_INTERACTIVE:-0}" == 1 ]]; then
+    return 1
+  fi
+  if [[ "${SECURITY_ALLOW_PIPED_PROMPT:-0}" == 1 ]]; then
+    return 0
+  fi
+  [[ -t 0 && -t 2 ]]
+}
+
+# ---------------------------------------------------------------------
+# approval_confirm QUESTION
+#   Displays a [y/N] confirmation prompt on stderr.
+#   Default on Enter, EOF (Ctrl-D), invalid input, or non-TTY is "no".
+#   Returns: 0 = yes, 1 = no.
+# ---------------------------------------------------------------------
+approval_confirm() {
+  local question="${1:-Proceed?}"
+  local answer=""
+
+  if ! approval_is_interactive; then
+    return 1
+  fi
+
+  printf '%s [y/N] ' "$question" >&2
+  if ! read -r answer; then
+    printf '\n' >&2
+    return 1
+  fi
+
+  case "$answer" in
+    y|Y|yes|Yes|YES) return 0 ;;
+    *)               return 1 ;;
+  esac
+}
+
+# ---------------------------------------------------------------------
+# approval_prompt ACTION [REASON] [RISK] [ALWAYS_KEY]
+#   Presents a structured security approval prompt on stderr.
+#     ACTION      Command or action description shown to the user
+#     REASON      Optional AI planner rationale
+#     RISK        Optional policy explanation (from policy_explain)
+#     ALWAYS_KEY  Optional program/target key for session "always"
+#   Returns: 0 = approved, 1 = denied, 3 = approved + remember always.
+# ---------------------------------------------------------------------
+approval_prompt() {
+  local action="$1"
+  local reason="${2:-}"
+  local risk="${3:-}"
+  local always_key="${4:-}"
+  local answer=""
+
+  if ! approval_is_interactive; then
+    return 1
+  fi
+
+  printf '\n[Security Approval Required]\n' >&2
+  printf '  Action: %s\n' "$action" >&2
+  if [[ -n "$reason" ]]; then
+    printf '  Reason: %s\n' "$reason" >&2
+  fi
+  if [[ -n "$risk" ]]; then
+    printf '  Policy: %s\n' "$risk" >&2
+  fi
+
+  if [[ -z "$always_key" ]]; then
+    if approval_confirm "  Allow this action?"; then
+      return 0
+    fi
+    return 1
+  fi
+
+  while true; do
+    printf "  Approve? [y/N] (or [a] always allow '%s' this session): " "$always_key" >&2
+    if ! read -r answer; then
+      printf '\n' >&2
+      return 1
+    fi
+    case "$answer" in
+      y|Y|yes|Yes|YES) return 0 ;;
+      ""|n|N|no|No|NO) return 1 ;;
+      a|A)             return 3 ;;
+      *)               printf '  Please enter y, n, or a.\n' >&2 ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------
+# authorize_action COMMAND_OR_ACTION [REASON] [ALWAYS_KEY]
+#   Enforces the safety policy for a planned action before execution.
+#
+#   If ALWAYS_KEY is omitted, policy_can_always is consulted to determine
+#   whether a session-wide "always" key is safe to offer.
+#
+#   Returns:
+#     0  Approved (ALLOW verdict, session always-allow, --yes, or user y)
+#     1  Denied by user or non-interactive environment
+#     2  Blocked by safety policy (non-bypassable)
+# ---------------------------------------------------------------------
+authorize_action() {
+  local action="${1:-}"
+  local reason="${2:-}"
+  local always_key="${3:-}"
+  local verdict risk status
+
+  verdict="$(check_safety "$action")"
+  risk="$(policy_explain "$action")"
+
+  case "$verdict" in
+    ALLOW)
+      return 0
+      ;;
+    BLOCK)
+      printf 'BLOCKED by security policy: %s (%s)\n' "$action" "$risk" >&2
+      return 2
+      ;;
+    ASK)
+      # Compute a safe always-allow key only if caller didn't disable it
+      if [[ -z "$always_key" ]] && policy_can_always "$action"; then
+        always_key="$(policy_program "$action")"
+      elif [[ -n "$always_key" ]] && ! policy_can_always "$action"; then
+        always_key=""
+      fi
+
+      # Honor prior session-level "always allow" for eligible keys
+      if [[ -n "$always_key" && -n "${SECURITY_ALWAYS_ALLOW[$always_key]:-}" ]]; then
+        printf '  > auto-approved (session): %s\n' "$action" >&2
+        return 0
+      fi
+
+      # Honor explicit --yes flag for ASK (never applies to BLOCK)
+      if [[ "${OSBUDDY_YES:-0}" == 1 ]]; then
+        printf '  > auto-approved (--yes): %s\n' "$action" >&2
+        return 0
+      fi
+
+      if ! approval_is_interactive; then
+        printf 'DENIED by security policy (non-interactive terminal): %s\n' "$action" >&2
+        return 1
+      fi
+
+      status=0
+      approval_prompt "$action" "$reason" "$risk" "$always_key" || status=$?
+      if (( status == 3 )) && [[ -n "$always_key" ]]; then
+        SECURITY_ALWAYS_ALLOW["$always_key"]=1
+        return 0
+      fi
+      return "$status"
+      ;;
+    *)
+      # Fail closed on any unexpected verdict
+      printf 'DENIED by security policy (invalid verdict): %s\n' "$action" >&2
+      return 1
+      ;;
+  esac
+}
