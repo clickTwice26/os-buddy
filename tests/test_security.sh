@@ -9,6 +9,7 @@ source "$ROOT/src/security/approval.sh"
 source "$ROOT/src/security/policy.sh"
 source "$ROOT/src/security/approval.sh"
 source "$ROOT/src/security/audit.sh"
+source "$ROOT/src/security/redact.sh"
 
 # ---------------------------------------------------------------------
 # 1. check_safety verdict table (ALLOW / ASK / BLOCK)
@@ -233,5 +234,50 @@ ln -s "$SYMLINK_TARGET" "$SYMLINK_LOG"
 OSBUDDY_AUDIT_LOG="$SYMLINK_LOG" audit_log_event "BLOCK" "BLOCKED" "rm -rf /" "test"
 assert_eq "0" "$(wc -c < "$SYMLINK_TARGET" | tr -d ' ')" "audit refuses to write through symlink"
 OSBUDDY_AUDIT_ENABLED=0
+
+# ---------------------------------------------------------------------
+# 6. Sensitive output redaction (src/security/redact.sh)
+# ---------------------------------------------------------------------
+sample_secrets='GEMINI_API_KEY="AIzaSyD1234567890abcdefg"
+GITHUB_TOKEN=ghp_1234567890abcdef1234567890
+AWS_KEY=AKIAIOSFODNN7EXAMPLE123
+SLACK=xoxb-1234567890-abcdef123456
+AUTH="Authorization: Bearer supersecrettoken99"
+URL=https://alice:topsecretpass@example.com/repo.git
+DB_PASSWORD='\''p@ss word'\''
+NORMAL_LINE=hello_world'
+
+redacted_out="$(redact_secrets "$sample_secrets")"
+assert_not_contains "$redacted_out" "AIzaSyD1234567890abcdefg" "redact scrubs Google API key"
+assert_not_contains "$redacted_out" "ghp_1234567890abcdef1234567890" "redact scrubs GitHub token"
+assert_not_contains "$redacted_out" "AKIAIOSFODNN7EXAMPLE" "redact scrubs AWS access key"
+assert_not_contains "$redacted_out" "xoxb-1234567890-abcdef123456" "redact scrubs Slack token"
+assert_not_contains "$redacted_out" "supersecrettoken99" "redact scrubs Bearer token"
+assert_not_contains "$redacted_out" "topsecretpass" "redact scrubs URL password"
+assert_not_contains "$redacted_out" "p@ss word" "redact scrubs quoted password"
+assert_contains "$redacted_out" "NORMAL_LINE=hello_world" "redact preserves non-secret text"
+
+# Stream / stdin mode and multi-line PEM private key block redaction
+pem_sample=$'before\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAA=\nline2secret\n-----END OPENSSH PRIVATE KEY-----\nafter'
+pem_redacted="$(printf '%s\n' "$pem_sample" | redact_secrets)"
+assert_not_contains "$pem_redacted" "b3BlbnNzaC1rZXktdjEAAAA" "redact scrubs PEM private key body"
+assert_contains "$pem_redacted" "[REDACTED_PRIVATE_KEY_BLOCK]" "redact emits PEM placeholder"
+assert_contains "$pem_redacted" "before" "redact keeps text before PEM block"
+assert_contains "$pem_redacted" "after" "redact keeps text after PEM block"
+
+# redact_has_secrets predicate
+redact_has_secrets "token=abc123" && pass "redact_has_secrets detects secret" || fail "redact_has_secrets detects secret"
+redact_has_secrets "just normal ls output" && fail "redact_has_secrets ignores clean text" || pass "redact_has_secrets ignores clean text"
+
+# redact_file in-place + symlink refusal
+REDACT_FILE="$TEST_TMP/output.txt"
+printf 'API_KEY=secretvalue999\nok=true\n' > "$REDACT_FILE"
+redact_file "$REDACT_FILE"
+assert_not_contains "$(cat "$REDACT_FILE")" "secretvalue999" "redact_file scrubs file in-place"
+assert_contains "$(cat "$REDACT_FILE")" "ok=true" "redact_file keeps clean lines"
+
+REDACT_LINK="$TEST_TMP/output-link.txt"
+ln -s "$REDACT_FILE" "$REDACT_LINK"
+redact_file "$REDACT_LINK" && fail "redact_file refuses symlink" || pass "redact_file refuses symlink"
 
 finish

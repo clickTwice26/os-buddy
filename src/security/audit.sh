@@ -22,6 +22,14 @@ _OSBUDDY_SECURITY_AUDIT_LOADED=1
 
 : "${OSBUDDY_AUDIT_ENABLED:=1}"
 
+# Reuse secret-scrubbing rules from redact.sh if not already loaded.
+if ! declare -F redact_secrets > /dev/null 2>&1; then
+  _AUDIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=redact.sh
+  source "$_AUDIT_DIR/redact.sh"
+  unset _AUDIT_DIR
+fi
+
 # ---------------------------------------------------------------------
 # _audit_log_path
 #   Resolves the active audit log file path.
@@ -47,13 +55,7 @@ audit_sanitize() {
   text="${text//$'\n'/ }"
   text="${text//$'\t'/ }"
 
-  # Scrub common secret tokens and credential assignments.
-  printf '%s' "$text" | sed -E \
-    -e 's/AIza[0-9A-Za-z_-]{16,}/[REDACTED_GOOGLE_KEY]/g' \
-    -e 's/gh[pousr]_[0-9A-Za-z_]{16,}/[REDACTED_GITHUB_TOKEN]/g' \
-    -e 's/sk-[0-9A-Za-z_-]{16,}/[REDACTED_API_KEY]/g' \
-    -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/=-]{8,}/\1[REDACTED]/g' \
-    -e 's/([A-Za-z0-9_]*(API_KEY|SECRET|PASSWORD|PASSWD|TOKEN)[A-Za-z0-9_]*=)[^[:space:]]+/\1[REDACTED]/g'
+  redact_secrets "$text"
 }
 
 # ---------------------------------------------------------------------
