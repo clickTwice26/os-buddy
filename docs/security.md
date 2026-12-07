@@ -1,0 +1,69 @@
+# Security and Policy Architecture (`src/security/`)
+
+OS-Buddy places a deterministic, fail-closed Bash security layer between the AI planner and the operating system. All modules under `src/security/` are designed to be sourced cleanly on Bash 4.4+ (Linux and macOS) without altering caller shell options.
+
+## Components
+
+| Module | Responsibility |
+|---|---|
+| `src/security/policy.sh` | Command/action classifier (`check_safety`) returning `ALLOW`, `ASK`, or `BLOCK` |
+| `src/security/approval.sh` | Interactive `[y/N]` user prompt, session allowlist, and `authorize_action` execution gate |
+| `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`) with symlink & log-injection protection |
+| `src/security/redact.sh` | Secret scrubber (`redact_secrets`, `redact_file`) for keys, tokens, and PEM blocks |
+
+## Three-Tier Verdict Model (`check_safety`)
+
+Every shell command or structured tool action (`run_command: ...`, `write_file: ...`, `edit_file: ...`, `read_file: ...`) is classified fail-closed into one of three verdicts:
+
+1. **`ALLOW`** — Read-only inspection commands (e.g., `ls`, `df`, `du`, `ps`, `cat`, `git status`/`log`/`diff`/`show`, `find` without mutators, `systemctl status`, `top -b`), including safe chains (`&&`, `||`, `;`, `|`) and harmless redirects (`>/dev/null`, `2>/dev/null`, `2>&1`). Runs immediately without prompting.
+2. **`ASK`** — State-modifying, sensitive, or unrecognized actions (e.g., writing/editing files, `rm`, `kill`, `chmod`, `sudo`, redirects, command substitutions `$(...)`/backticks, subshells, unclosed or ANSI-C `$'...'` quotes, or references to `.ssh`, `.aws`, `.gnupg`, `.env`, private keys, `/etc/shadow`). Triggers an interactive `[y/N]` prompt on `stderr` (defaulting to **No** on Enter, EOF, or non-interactive terminals).
+3. **`BLOCK`** — Destructive or critical-system-compromising actions. Always denied with exit code `2` and **never bypassable**, even with `OSBUDDY_YES=1`. Covers:
+   - `rm` or `find -delete`/`-exec rm` targeting `/`, `/*`, `~`, `$HOME`, or top-level system directories
+   - Filesystem formatting/wiping (`mkfs*`, `mke2fs`, `mkswap`, `wipefs`, `blkdiscard`)
+   - Raw block/memory device writes (`dd ... of=/dev/...`, `> /dev/...`, `tee /dev/...`)
+   - Fork bombs (`:(){ :|:& };:` and recursive background pipe functions)
+   - Recursive `chmod`/`chown`/`chgrp` on `/` or system directories
+   - Writes/mutations to critical system files (`/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`, `/etc/sudoers*`, `/etc/fstab`, `/etc/ld.so.preload`, `/etc/pam.d*`, `/boot/`)
+   - Root account mutations (`passwd root`, `usermod`/`userdel`/`deluser`/`chage` targeting `root`, `chpasswd`)
+   - `/proc/sysrq-trigger` writes, `curl`/`wget` piped to a shell, and `base64 -d | sh`/`bash`
+
+## Bypass & Leakage Defenses
+
+- **Obfuscation normalization (`_policy_deobfuscate`)**: Evaluates `BLOCK` rules against both raw commands and deobfuscated forms (stripping `''`/`""` and backslash-escaped letters like `r\m -rf /`).
+- **Path-traversal normalization (`_policy_normalize_path`, `_policy_normalize_command_paths`)**: Resolves `/../`, `/./`, and `//` in both structured file actions (`write_file: /tmp/../etc/passwd`) and shell command tokens (`echo x > /tmp/../etc/passwd`).
+- **Restricted "always allow" (`POLICY_NEVER_ALWAYS`)**: Session-wide `[a]` approval is blocked for chains/redirects, file writes/edits, privilege escalators (`sudo`, `doas`), destructive tools (`rm`, `dd`, `mkfs`), wrappers (`env`, `command`, `xargs`, `timeout`), interpreters (`python*`, `perl`, `ruby`, `node`, `awk`, `sed`), and network tools (`curl`, `wget`, `ssh`).
+- **Audit log integrity**: `audit_sanitize` flattens newlines/tabs to block log injection, `redact_secrets` scrubs API keys/tokens/PEM blocks, and `_audit_prepare_file` enforces `0700`/`0600` permissions while refusing symlinks.
+
+## Integrating with `src/tools/`
+
+`src/tools/common.sh` delegates tool approval checks to `TOOLS_APPROVAL_HOOK`. Wire the security gate into the tool runner with:
+
+```bash
+source "src/security/approval.sh"
+source "src/tools/common.sh"
+security_register_tools_hook   # sets TOOLS_APPROVAL_HOOK="authorize_action"
+```
+
+Exit codes returned by `authorize_action`:
+- `0`: Approved (`ALLOW`, valid session `always`, `OSBUDDY_YES=1`, or user answered `y`)
+- `1`: Denied (user declined, or non-interactive terminal without `--yes`)
+- `2`: Blocked by policy (hard denial; never overridden)
+
+## Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OSBUDDY_YES` | `0` | Set to `1` to auto-approve `ASK` actions (`BLOCK` stays blocked) |
+| `SECURITY_NON_INTERACTIVE` / `OSBUDDY_NON_INTERACTIVE` | `0` | Set to `1` to force non-interactive denial for `ASK` |
+| `SECURITY_ALLOW_PIPED_PROMPT` | `0` | Set to `1` in controlled tests reading `[y/N]` from piped stdin |
+| `OSBUDDY_AUDIT_ENABLED` | `1` | Set to `0` to disable security audit logging |
+| `OSBUDDY_AUDIT_LOG` | `${XDG_STATE_HOME:-$HOME/.local/state}/os-buddy/security-audit.log` | Audit log destination path |
+
+## Verification
+
+Run the security test suite directly or as part of the repository runner:
+
+```bash
+bash tests/test_security.sh
+bash tests/run.sh
+```
