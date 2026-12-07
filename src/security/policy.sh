@@ -133,6 +133,72 @@ _policy_deobfuscate() {
 }
 
 # ---------------------------------------------------------------------
+# _policy_normalize_path PATH
+#   Pure-Bash path canonicalizer (portable across Linux/macOS without
+#   requiring GNU realpath -m). Collapses repeated slashes, drops '.',
+#   and resolves '..' segments to prevent path-traversal bypasses such
+#   as /tmp/../etc/passwd.
+# ---------------------------------------------------------------------
+_policy_normalize_path() {
+  local path="$1"
+  local is_abs=0
+  local part
+  local -a raw_parts stack
+
+  [[ "$path" == /* ]] && is_abs=1
+  IFS='/' read -r -a raw_parts <<< "$path"
+
+  for part in "${raw_parts[@]}"; do
+    case "$part" in
+      ""|".")
+        continue
+        ;;
+      "..")
+        if (( ${#stack[@]} > 0 )) && [[ "${stack[${#stack[@]}-1]}" != ".." ]]; then
+          unset 'stack[${#stack[@]}-1]'
+        elif (( ! is_abs )); then
+          stack+=("..")
+        fi
+        ;;
+      *)
+        stack+=("$part")
+        ;;
+    esac
+  done
+
+  if (( is_abs )); then
+    if (( ${#stack[@]} == 0 )); then
+      printf '/'
+    else
+      local IFS='/'
+      printf '/%s' "${stack[*]}"
+    fi
+  else
+    if (( ${#stack[@]} == 0 )); then
+      printf '.'
+    else
+      local IFS='/'
+      printf '%s' "${stack[*]}"
+    fi
+  fi
+}
+
+# ---------------------------------------------------------------------
+# _policy_unwrap_action INPUT
+#   Unwraps structured tool prefixes used by src/tools/ (e.g.
+#   "run_command: ls -la" -> "ls -la"). Leaves other inputs unchanged.
+# ---------------------------------------------------------------------
+_policy_unwrap_action() {
+  local input
+  input="$(_policy_trim "${1:-}")"
+  if [[ "$input" == run_command:* ]]; then
+    _policy_trim "${input#run_command:}"
+  else
+    printf '%s' "$input"
+  fi
+}
+
+# ---------------------------------------------------------------------
 # policy_in_list WORD LIST
 #   Returns 0 if WORD is present in whitespace/newline-separated LIST.
 # ---------------------------------------------------------------------
@@ -147,15 +213,25 @@ policy_in_list() {
 #   Returns 0 if TEXT references sensitive credentials or private files.
 # ---------------------------------------------------------------------
 policy_is_sensitive() {
-  [[ "$1" =~ $POLICY_SENSITIVE_RE ]]
+  local raw="$1"
+  local norm
+  [[ "$raw" =~ $POLICY_SENSITIVE_RE ]] && return 0
+  if [[ "$raw" == */../* || "$raw" == */./* || "$raw" == *//* ]]; then
+    norm="$(_policy_normalize_path "$raw")"
+    [[ "$norm" =~ $POLICY_SENSITIVE_RE ]] && return 0
+  fi
+  return 1
 }
 
 # ---------------------------------------------------------------------
 # policy_is_critical_path PATH
-#   Returns 0 if PATH points to a critical system file or directory.
+#   Returns 0 if PATH (after resolving '.' and '..') points to a
+#   critical system file or directory.
 # ---------------------------------------------------------------------
 policy_is_critical_path() {
-  [[ "$1" =~ $POLICY_CRITICAL_PATHS_RE ]]
+  local norm
+  norm="$(_policy_normalize_path "$1")"
+  [[ "$norm" =~ $POLICY_CRITICAL_PATHS_RE ]]
 }
 
 # ---------------------------------------------------------------------
@@ -404,8 +480,24 @@ check_safety() {
     return 0
   fi
 
-  # Handle structured action forms (e.g., "write_file /path", "edit_file /path", "read_file /path")
+  # Handle structured action forms from both direct calls and src/tools/ hooks
+  # (e.g., "run_command: ls", "write_file: /path", "write_file /path")
   case "$command_line" in
+    run_command:*)
+      command_line="$(_policy_trim "${command_line#run_command:}")"
+      if [[ -z "$command_line" ]]; then
+        printf 'ASK\n'
+        return 0
+      fi
+      ;;
+    write_file:*|edit_file:*)
+      policy_check_write "$(_policy_trim "${command_line#*:}")"
+      return 0
+      ;;
+    read_file:*)
+      policy_check_read "$(_policy_trim "${command_line#*:}")"
+      return 0
+      ;;
     write_file[[:space:]]*|edit_file[[:space:]]*)
       policy_check_write "$(_policy_trim "${command_line#* }")"
       return 0
@@ -481,8 +573,9 @@ check_safety() {
 #   Extracts the primary program name, skipping sudo/doas and flags.
 # ---------------------------------------------------------------------
 policy_program() {
-  local program rest
-  read -r program rest <<< "${1:-}"
+  local cmd program rest
+  cmd="$(_policy_unwrap_action "${1:-}")"
+  read -r program rest <<< "$cmd"
 
   if [[ "$program" == sudo || "$program" == doas ]]; then
     while [[ "$rest" == -* ]]; do
@@ -496,16 +589,23 @@ policy_program() {
 # ---------------------------------------------------------------------
 # policy_can_always COMMAND
 #   Returns 0 if "always allow for this session" may be offered for
-#   COMMAND. Disabled for chained/piped/redirected commands and for any
-#   program in POLICY_NEVER_ALWAYS.
+#   COMMAND. Disabled for file write/edit actions, chained/piped/
+#   redirected commands, and any program in POLICY_NEVER_ALWAYS.
 # ---------------------------------------------------------------------
 policy_can_always() {
-  local command_line="${1:-}"
+  local command_line
+  command_line="$(_policy_unwrap_action "${1:-}")"
   local text program
 
-  if [[ -z "$(_policy_trim "$command_line")" ]] || _policy_has_unclosed_quote "$command_line"; then
+  if [[ -z "$command_line" ]] || _policy_has_unclosed_quote "$command_line"; then
     return 1
   fi
+
+  case "$command_line" in
+    write_file:*|write_file[[:space:]]*|edit_file:*|edit_file[[:space:]]*|read_file:*|read_file[[:space:]]*)
+      return 1
+      ;;
+  esac
 
   text="$(policy_mask_quotes "$command_line")"
   if [[ "$text" == *[\;\&\|\>\<\`\(\)\{\}]* || "$text" == *'$('* || "$text" == *$'\n'* ]]; then
@@ -524,10 +624,11 @@ policy_can_always() {
 #   Prints a concise plain-English explanation of the policy verdict.
 # ---------------------------------------------------------------------
 policy_explain() {
-  local command_line="${1:-}"
-  local verdict text
+  local raw="${1:-}"
+  local command_line verdict text
 
-  verdict="$(check_safety "$command_line")"
+  verdict="$(check_safety "$raw")"
+  command_line="$(_policy_unwrap_action "$raw")"
   case "$verdict" in
     BLOCK)
       printf 'blocked: matches a destructive or critical-system policy rule\n'

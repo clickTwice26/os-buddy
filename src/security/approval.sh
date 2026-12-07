@@ -204,3 +204,13 @@ authorize_action() {
       ;;
   esac
 }
+
+# ---------------------------------------------------------------------
+# security_register_tools_hook
+#   Wires authorize_action into src/tools/common.sh via
+#   TOOLS_APPROVAL_HOOK so all state-changing tool calls pass through
+#   the security policy and approval gate.
+# ---------------------------------------------------------------------
+security_register_tools_hook() {
+  TOOLS_APPROVAL_HOOK="authorize_action"
+}
