@@ -36,10 +36,16 @@ paste fold strings jq"
 
 # ---------------------------------------------------------------------
 # Programs that must never be remembered under "always allow".
+# Includes privilege escalators, destructive utilities, shells,
+# command wrappers, script interpreters, and network/transfer tools.
 # ---------------------------------------------------------------------
 POLICY_NEVER_ALWAYS="sudo su doas rm dd mkfs mke2fs wipefs chmod chown chgrp
-kill pkill killall shutdown reboot halt poweroff mv cp bash sh zsh dash
-eval exec passwd chpasswd usermod userdel deluser chage visudo"
+kill pkill killall shutdown reboot halt poweroff mv cp ln tee truncate shred
+bash sh zsh dash ksh fish eval exec env command xargs nohup nice timeout
+python python2 python3 perl ruby node php awk gawk sed
+curl wget ssh scp sftp rsync nc ncat socat ftp
+passwd chpasswd usermod userdel deluser useradd adduser chage visudo
+systemctl service mount umount fdisk parted crontab at"
 
 # ---------------------------------------------------------------------
 # Sensitive paths/files. Reading or referencing these always requires
@@ -83,9 +89,12 @@ POLICY_BLOCK_RES=(
   # 8. Modifying or deleting the root account
   '(^|[;&|[:space:]])(/[^[:space:]]*/)?(passwd|usermod|userdel|deluser|chage)([[:space:]][^;&|]*)?[[:space:]]root([[:space:]]|[;&|]|$)'
   '(^|[;&|[:space:]])(/[^[:space:]]*/)?chpasswd([[:space:]]|[;&|]|$)'
-  # 9. Kernel sysrq trigger or piping remote downloads directly to a shell
+  # 9. Kernel sysrq trigger, pipe-to-shell RCE, or base64-decoded shell execution
   '>[[:space:]]*/proc/sysrq-trigger'
   '(curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+(-[[:alpha:]-]+[[:space:]]+)*)?(ba|z|da)?sh([[:space:]]|[;&|]|$)'
+  'base64[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+(-[[:alpha:]-]+[[:space:]]+)*)?(ba|z|da)?sh([[:space:]]|[;&|]|$)'
+  # 10. find deleting or executing rm on /, ~, $HOME, or top-level system directories
+  '(^|[;&|[:space:]])(/[^[:space:]]*/)?find[[:space:]]+(/|/\*|~|~/|\$HOME|\$\{HOME\}|/(etc|usr|bin|sbin|boot|lib|lib64|var|dev|proc|sys|root|home)/?)([[:space:]]+[^;&|]*)?[[:space:]]-(delete|exec[[:space:]]+([^;&|]*[[:space:]])?rm)([[:space:]]|[;&|]|$)'
 )
 
 # ---------------------------------------------------------------------
@@ -129,6 +138,49 @@ _policy_deobfuscate() {
 
   # Collapse tabs/newlines/runs of spaces for regex matching
   out="${out//$'\t'/ }"
+  printf '%s' "$out"
+}
+
+# ---------------------------------------------------------------------
+# _policy_normalize_command_paths TEXT
+#   Normalizes path-like tokens containing /../, /./, or // inside a
+#   command string so path-traversal tricks (e.g. "echo x > /tmp/../etc/passwd"
+#   or "cat /tmp/../etc/shadow") are resolved before BLOCK/sensitive checks.
+# ---------------------------------------------------------------------
+_policy_normalize_command_paths() {
+  local s="$1"
+  local tok prefix path_part norm out="" first=1
+  local -a tokens
+
+  # Fast exit when no traversal/redundant-slash marker is present
+  if [[ "$s" != */../* && "$s" != */./* && "$s" != *//* && "$s" != */.. ]]; then
+    printf '%s' "$s"
+    return 0
+  fi
+
+  # Split safely without pathname glob expansion
+  read -r -a tokens <<< "$s"
+  for tok in "${tokens[@]}"; do
+    prefix=""
+    path_part="$tok"
+    if [[ "$tok" =~ ^(1?>|2?>|&>|>>|<)(/.*)$ ]]; then
+      prefix="${BASH_REMATCH[1]}"
+      path_part="${BASH_REMATCH[2]}"
+    fi
+
+    if [[ "$path_part" == /* && ( "$path_part" == */../* || "$path_part" == */./* || "$path_part" == *//* || "$path_part" == */.. ) ]]; then
+      norm="${prefix}$(_policy_normalize_path "$path_part")"
+    else
+      norm="$tok"
+    fi
+
+    if (( first )); then
+      out="$norm"
+      first=0
+    else
+      out+=" $norm"
+    fi
+  done
   printf '%s' "$out"
 }
 
@@ -413,7 +465,7 @@ policy_segment_read_only() {
     hostname)
       [[ -z "$rest" || ( "$rest" == -* && ! " $rest " =~ [[:space:]](-F|-b|--file|--boot)([[:space:]]|$) ) ]] || return 1 ;;
     ip)
-      [[ " $rest " =~ [[:space:]](add|del|delete|set|flush|change|replace|append|netns)([[:space:]]|$) ]] && return 1 ;;
+      [[ " $rest " =~ [[:space:]](add|del|delete|set|flush|change|replace|append|netns|-b|-batch)([[:space:]=]|$) ]] && return 1 ;;
     systemctl)
       [[ "$rest" =~ ^(status|list-units|list-unit-files|list-timers|list-sockets|is-active|is-enabled|is-failed|show|--failed)([[:space:]]|$) ]] || return 1 ;;
     journalctl)
@@ -508,17 +560,19 @@ check_safety() {
       ;;
   esac
 
-  # Step 1: Dangerous/destructive patterns -> BLOCK (checked on raw + deobfuscated forms)
+  # Step 1: Dangerous/destructive patterns -> BLOCK (raw, deobfuscated, and path-normalized)
   deobfuscated="$(_policy_deobfuscate "$command_line")"
+  local path_normalized
+  path_normalized="$(_policy_normalize_command_paths "$deobfuscated")"
   for pattern in "${POLICY_BLOCK_RES[@]}"; do
-    if [[ "$command_line" =~ $pattern || "$deobfuscated" =~ $pattern ]]; then
+    if [[ "$command_line" =~ $pattern || "$deobfuscated" =~ $pattern || "$path_normalized" =~ $pattern ]]; then
       printf 'BLOCK\n'
       return 0
     fi
   done
 
   # Step 2: Sensitive paths or credentials -> ASK
-  if policy_is_sensitive "$command_line"; then
+  if policy_is_sensitive "$command_line" || policy_is_sensitive "$path_normalized"; then
     printf 'ASK\n'
     return 0
   fi
