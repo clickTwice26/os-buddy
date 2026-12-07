@@ -21,13 +21,17 @@
 [[ -n "${_OSBUDDY_SECURITY_APPROVAL_LOADED:-}" ]] && return 0
 _OSBUDDY_SECURITY_APPROVAL_LOADED=1
 
-# Ensure policy.sh is available if approval.sh is sourced standalone.
+# Ensure policy.sh and audit.sh are available if approval.sh is sourced standalone.
+_SECURITY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if ! declare -F check_safety > /dev/null 2>&1; then
-  _SECURITY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   # shellcheck source=policy.sh
   source "$_SECURITY_DIR/policy.sh"
-  unset _SECURITY_DIR
 fi
+if ! declare -F audit_log_event > /dev/null 2>&1; then
+  # shellcheck source=audit.sh
+  source "$_SECURITY_DIR/audit.sh"
+fi
+unset _SECURITY_DIR
 
 # Session-scoped allowlist for actions the user marked "always allow".
 declare -gA SECURITY_ALWAYS_ALLOW=()
@@ -158,9 +162,11 @@ authorize_action() {
 
   case "$verdict" in
     ALLOW)
+      audit_log_event "ALLOW" "APPROVED" "$action" "${reason:-$risk}"
       return 0
       ;;
     BLOCK)
+      audit_log_event "BLOCK" "BLOCKED" "$action" "$risk"
       printf 'BLOCKED by security policy: %s (%s)\n' "$action" "$risk" >&2
       return 2
       ;;
@@ -174,17 +180,20 @@ authorize_action() {
 
       # Honor prior session-level "always allow" for eligible keys
       if [[ -n "$always_key" && -n "${SECURITY_ALWAYS_ALLOW[$always_key]:-}" ]]; then
+        audit_log_event "ASK" "APPROVED_SESSION" "$action" "${reason:-$risk}"
         printf '  > auto-approved (session): %s\n' "$action" >&2
         return 0
       fi
 
       # Honor explicit --yes flag for ASK (never applies to BLOCK)
       if [[ "${OSBUDDY_YES:-0}" == 1 ]]; then
+        audit_log_event "ASK" "APPROVED_YES" "$action" "${reason:-$risk}"
         printf '  > auto-approved (--yes): %s\n' "$action" >&2
         return 0
       fi
 
       if ! approval_is_interactive; then
+        audit_log_event "ASK" "DENIED_NON_INTERACTIVE" "$action" "$risk"
         printf 'DENIED by security policy (non-interactive terminal): %s\n' "$action" >&2
         return 1
       fi
@@ -193,12 +202,18 @@ authorize_action() {
       approval_prompt "$action" "$reason" "$risk" "$always_key" || status=$?
       if (( status == 3 )) && [[ -n "$always_key" ]]; then
         SECURITY_ALWAYS_ALLOW["$always_key"]=1
+        audit_log_event "ASK" "APPROVED_ALWAYS" "$action" "${reason:-$risk}"
+        return 0
+      elif (( status == 0 )); then
+        audit_log_event "ASK" "APPROVED_USER" "$action" "${reason:-$risk}"
         return 0
       fi
+      audit_log_event "ASK" "DENIED_USER" "$action" "${reason:-$risk}"
       return "$status"
       ;;
     *)
       # Fail closed on any unexpected verdict
+      audit_log_event "UNKNOWN" "DENIED_INVALID" "$action" "$risk"
       printf 'DENIED by security policy (invalid verdict): %s\n' "$action" >&2
       return 1
       ;;

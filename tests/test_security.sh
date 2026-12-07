@@ -3,10 +3,12 @@
 source "$(dirname "$0")/helpers.sh"
 
 source "$ROOT/src/security/policy.sh"
+export OSBUDDY_AUDIT_ENABLED=0
 source "$ROOT/src/security/approval.sh"
 # Verify double-sourcing is idempotent.
 source "$ROOT/src/security/policy.sh"
 source "$ROOT/src/security/approval.sh"
+source "$ROOT/src/security/audit.sh"
 
 # ---------------------------------------------------------------------
 # 1. check_safety verdict table (ALLOW / ASK / BLOCK)
@@ -187,5 +189,49 @@ SECURITY_ALLOW_PIPED_PROMPT=1 bash -c '
   printf "y\n" | tools_check_approval "write_file: /tmp/safe.txt"
 ' _ "$ROOT" 2>/dev/null || rc=$?
 assert_eq 0 "$rc" "tools_check_approval approves write on user y"
+
+# ---------------------------------------------------------------------
+# 5. Security audit logging (src/security/audit.sh)
+# ---------------------------------------------------------------------
+AUDIT_FILE="$TEST_TMP/security-audit.log"
+OSBUDDY_AUDIT_ENABLED=1
+OSBUDDY_AUDIT_LOG="$AUDIT_FILE"
+
+SECURITY_NON_INTERACTIVE=1 authorize_action "ls -la" "List workspace" 2>/dev/null || true
+SECURITY_NON_INTERACTIVE=1 authorize_action "rm -rf /" "Dangerous command" 2>/dev/null || true
+SECURITY_NON_INTERACTIVE=1 authorize_action "mkdir /tmp/denied" 2>/dev/null || true
+SECURITY_ALLOW_PIPED_PROMPT=1 authorize_action "mkdir /tmp/ok" "User approves" <<< "y" 2>/dev/null || true
+
+audit_contents="$(cat "$AUDIT_FILE")"
+assert_contains "$audit_contents" $'verdict=ALLOW\tdecision=APPROVED\taction=ls -la' "audit logs ALLOW verdict"
+assert_contains "$audit_contents" $'verdict=BLOCK\tdecision=BLOCKED\taction=rm -rf /' "audit logs BLOCK verdict"
+assert_contains "$audit_contents" $'verdict=ASK\tdecision=DENIED_NON_INTERACTIVE\taction=mkdir /tmp/denied' "audit logs non-interactive denial"
+assert_contains "$audit_contents" $'verdict=ASK\tdecision=APPROVED_USER\taction=mkdir /tmp/ok' "audit logs user approval"
+
+# File permissions must be 600 (owner read/write only)
+audit_perm="$(stat -c '%a' "$AUDIT_FILE" 2>/dev/null || stat -f '%Lp' "$AUDIT_FILE" 2>/dev/null)"
+assert_eq "600" "$audit_perm" "audit log permissions are 600"
+
+# Log injection prevention: embedded newlines must stay on a single line
+before_lines="$(wc -l < "$AUDIT_FILE" | tr -d ' ')"
+audit_log_event "ASK" "DENIED_USER" $'echo hi\nverdict=ALLOW\tdecision=FORGED' "test"
+after_lines="$(wc -l < "$AUDIT_FILE" | tr -d ' ')"
+assert_eq "$(( before_lines + 1 ))" "$after_lines" "audit_sanitize prevents newline log injection"
+
+# Secret scrubbing in audit log
+audit_log_event "ASK" "APPROVED_USER" "GEMINI_API_KEY=secret123 curl -H 'Authorization: Bearer mysecrettoken123' https://example.com" "test"
+last_entry="$(audit_read_recent 1)"
+assert_not_contains "$last_entry" "secret123" "audit scrubs API_KEY values"
+assert_not_contains "$last_entry" "mysecrettoken123" "audit scrubs Bearer tokens"
+assert_contains "$last_entry" "[REDACTED]" "audit replaces secrets with [REDACTED]"
+
+# Symlink refusal: must not write through symlinked audit log path
+SYMLINK_TARGET="$TEST_TMP/should-not-change.txt"
+SYMLINK_LOG="$TEST_TMP/symlink-audit.log"
+: > "$SYMLINK_TARGET"
+ln -s "$SYMLINK_TARGET" "$SYMLINK_LOG"
+OSBUDDY_AUDIT_LOG="$SYMLINK_LOG" audit_log_event "BLOCK" "BLOCKED" "rm -rf /" "test"
+assert_eq "0" "$(wc -c < "$SYMLINK_TARGET" | tr -d ' ')" "audit refuses to write through symlink"
+OSBUDDY_AUDIT_ENABLED=0
 
 finish
