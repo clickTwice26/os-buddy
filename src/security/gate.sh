@@ -129,6 +129,28 @@ security_gate_tool() {
         return 1
       fi
       action="${name}: $target"
+      if [[ "${OSBUDDY_YES:-0}" != 1 ]] && approval_is_interactive && [[ "$(check_safety "$action")" == ASK ]]; then
+        if [[ "$name" == write_file ]]; then
+          local preview_body
+          preview_body="$(_gate_json_field "$args" content)"
+          approval_show_preview "Preview write ($target)" "$preview_body"
+        else
+          local old_txt new_txt diff_preview=""
+          old_txt="$(_gate_json_field "$args" old_text)"
+          new_txt="$(_gate_json_field "$args" new_text)"
+          if [[ -n "$old_txt" ]]; then
+            while IFS= read -r line; do
+              diff_preview+="- $line"$'\n'
+            done <<< "$old_txt"
+          fi
+          if [[ -n "$new_txt" ]]; then
+            while IFS= read -r line; do
+              diff_preview+="+ $line"$'\n'
+            done <<< "$new_txt"
+          fi
+          approval_show_preview "Preview edit ($target)" "${diff_preview%$'\n'}"
+        fi
+      fi
       ;;
     ask_user)
       audit_log_event "ALLOW" "APPROVED" "$name" "$reason"

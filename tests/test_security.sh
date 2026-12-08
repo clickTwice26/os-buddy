@@ -479,4 +479,61 @@ assert_eq BLOCK "$(check_safety "write_file: $PROT_DIR/app.conf")" "OSBUDDY_PROT
 assert_eq ASK "$(check_safety "write_file: $TEST_TMP/normal.conf")" "OSBUDDY_PROTECTED_PATHS leaves other paths as ASK"
 unset OSBUDDY_PROTECTED_PATHS
 
+# ---------------------------------------------------------------------
+# 10. Informed approval previews (approval_show_preview & gate.sh)
+# ---------------------------------------------------------------------
+preview_err="$(
+  SECURITY_ALLOW_PIPED_PROMPT=1 bash -c '
+    export OSBUDDY_AUDIT_ENABLED=0
+    source "$1/src/security/gate.sh"
+    approval_show_preview "Test Preview" $'\''API_KEY=secret99\nline2\nline3\nline4'\'' 2
+  ' _ "$ROOT" 2>&1 >/dev/null
+)"
+assert_contains "$preview_err" "[Test Preview]" "preview prints header"
+assert_not_contains "$preview_err" "secret99" "preview redacts secret values"
+assert_contains "$preview_err" "+2 more lines" "preview truncates long content with line count"
+
+# write_file interactive prompt shows preview; BLOCKED write_file shows no preview
+PREVIEW_FILE="$TEST_TMP/preview-write.txt"
+jq -n --arg p "$PREVIEW_FILE" '{path: $p, content: "echo safe_preview_line\nTOKEN=hide_me_77", reason: "create script"}' > "$GATE_ARGS"
+write_err="$(
+  SECURITY_ALLOW_PIPED_PROMPT=1 bash -c '
+    export OSBUDDY_AUDIT_ENABLED=0
+    source "$1/src/security/gate.sh"
+    source "$1/src/tools/dispatcher.sh"
+    printf "n\n" | security_run_tool tools_dispatch write_file "$2" "$3"
+  ' _ "$ROOT" "$GATE_ARGS" "$GATE_OUT" 2>&1 >/dev/null || true
+)"
+assert_contains "$write_err" "[Preview write ($PREVIEW_FILE)]" "write_file shows preview banner on interactive prompt"
+assert_contains "$write_err" "echo safe_preview_line" "write_file preview shows content"
+assert_not_contains "$write_err" "hide_me_77" "write_file preview redacts embedded secrets"
+
+# edit_file interactive prompt shows -/+ diff preview
+printf 'alpha\nbeta\n' > "$PREVIEW_FILE"
+jq -n --arg p "$PREVIEW_FILE" '{path: $p, old_text: "alpha", new_text: "omega", reason: "update"}' > "$GATE_ARGS"
+edit_err="$(
+  SECURITY_ALLOW_PIPED_PROMPT=1 bash -c '
+    export OSBUDDY_AUDIT_ENABLED=0
+    source "$1/src/security/gate.sh"
+    source "$1/src/tools/dispatcher.sh"
+    printf "y\n" | security_run_tool tools_dispatch edit_file "$2" "$3"
+  ' _ "$ROOT" "$GATE_ARGS" "$GATE_OUT" 2>&1 >/dev/null
+)"
+assert_contains "$edit_err" "[Preview edit ($PREVIEW_FILE)]" "edit_file shows preview banner"
+assert_contains "$edit_err" "- alpha" "edit_file preview shows removed text"
+assert_contains "$edit_err" "+ omega" "edit_file preview shows added text"
+assert_eq $'omega\nbeta' "$(cat "$PREVIEW_FILE")" "approved edit_file updates file after preview"
+
+# BLOCKed write_file must never show preview
+jq -n '{path: "/etc/passwd", content: "should_not_preview"}' > "$GATE_ARGS"
+blocked_err="$(
+  SECURITY_ALLOW_PIPED_PROMPT=1 bash -c '
+    export OSBUDDY_AUDIT_ENABLED=0
+    source "$1/src/security/gate.sh"
+    source "$1/src/tools/dispatcher.sh"
+    printf "y\n" | security_run_tool tools_dispatch write_file "$2" "$3"
+  ' _ "$ROOT" "$GATE_ARGS" "$GATE_OUT" 2>&1 >/dev/null || true
+)"
+assert_not_contains "$blocked_err" "should_not_preview" "BLOCKed write_file suppresses preview"
+
 finish

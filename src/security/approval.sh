@@ -63,6 +63,45 @@ approval_is_interactive() {
 }
 
 # ---------------------------------------------------------------------
+# approval_show_preview TITLE CONTENT [MAX_LINES]
+#   Displays an indented, line-capped preview of pending file changes
+#   to stderr when interactive approval will be requested.
+#   Redacts detected secrets if redact_secrets is loaded.
+# ---------------------------------------------------------------------
+approval_show_preview() {
+  local title="${1:-Preview}"
+  local content="${2:-}"
+  local max_lines="${3:-20}"
+  local shown=0 total=0 line
+
+  [[ "${OSBUDDY_SHOW_PREVIEW:-1}" == 1 ]] || return 0
+  approval_is_interactive || return 0
+  [[ "$max_lines" =~ ^[1-9][0-9]*$ ]] || max_lines=20
+
+  if declare -F redact_secrets >/dev/null 2>&1; then
+    content="$(redact_secrets "$content")"
+  fi
+
+  printf '\n[%s]\n' "$title" >&2
+  if [[ -z "$content" ]]; then
+    printf '    (empty)\n' >&2
+    return 0
+  fi
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    total=$(( total + 1 ))
+    if (( shown < max_lines )); then
+      printf '    %s\n' "$line" >&2
+      shown=$(( shown + 1 ))
+    fi
+  done <<< "$content"
+
+  if (( total > max_lines )); then
+    printf '    ... (+%d more lines)\n' $(( total - max_lines )) >&2
+  fi
+}
+
+# ---------------------------------------------------------------------
 # approval_confirm QUESTION
 #   Displays a [y/N] confirmation prompt on stderr.
 #   Default on Enter, EOF (Ctrl-D), invalid input, or non-TTY is "no".
