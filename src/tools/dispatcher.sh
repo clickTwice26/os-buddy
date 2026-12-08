@@ -16,6 +16,17 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_DISPATCHER_LOADED:-}" ]]; then
   # shellcheck source=src/tools/file_tools.sh
   source "$_TOOLS_DISP_DIR/file_tools.sh"
 
+  tools_list() {
+    printf '%s\n' run_command read_file write_file edit_file ask_user system_report
+  }
+
+  tools_is_known() {
+    case "${1:-}" in
+      run_command|read_file|write_file|edit_file|ask_user|system_report) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+
   # Dispatch a JSON tool call to the underlying low-level handler.
   #   $1 tool name (run_command|read_file|write_file|edit_file|ask_user|system_report)
   #   $2 path to JSON arguments file

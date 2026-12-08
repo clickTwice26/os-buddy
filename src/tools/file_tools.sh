@@ -11,6 +11,28 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
   # shellcheck source=src/tools/common.sh
   source "$_TOOLS_FILE_DIR/common.sh"
 
+  # Return 0 if file looks like text (no NUL bytes in the first 8 KB), 1 if binary.
+  _tools_is_text_file() {
+    local path="$1" nuls
+    [[ -s "$path" ]] || return 0
+    nuls="$(head -c 8192 "$path" | LC_ALL=C tr -d '\001-\377' | wc -c | tr -d ' ')"
+    (( ${nuls:-0} == 0 ))
+  }
+
+  # Copy permissions from existing $1 to $2 (GNU stat or BSD stat).
+  _tools_copy_mode() {
+    local src="$1" dst="$2" mode
+    [[ -e "$src" ]] || return 0
+    mode="$(stat -c '%a' "$src" 2>/dev/null || stat -f '%Lp' "$src" 2>/dev/null || true)"
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] && chmod "$mode" "$dst" 2>/dev/null || true
+  }
+
+  # Unified diff preview between original file and proposed replacement file.
+  tool_edit_diff() {
+    local orig="$1" proposed="$2"
+    diff -u "$orig" "$proposed" 2>/dev/null || true
+  }
+
   # Direct low-level numbered line reader.
   #   $1 path   $2 offset (default 1)   $3 limit (default 400)   $4 output file
   tool_exec_read_file() {
@@ -22,8 +44,8 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
 
   # JSON tool: read_file(path, offset, limit)
   tool_read_file() {
-    local args="$1" out="$2" path offset limit tmp total
-    tools_has_jq || { tools_error "jq is required for JSON tool dispatch" "$out"; return 1; }
+    local args="$1" out="$2" path offset limit tmp total end_line truncated=false raw_size
+    tools_require_json "$args" "$out" || return 1
 
     path="$(jq -r '.path // ""' "$args")"
     offset="$(jq -r '.offset // 1' "$args")"
@@ -37,33 +59,55 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
     [[ -n "$path" ]] || { tools_error "path is empty" "$out"; return 1; }
     [[ -f "$path" ]] || { tools_error "not a file: $path" "$out"; return 1; }
     [[ -r "$path" ]] || { tools_error "permission denied: $path" "$out"; return 1; }
+    _tools_is_text_file "$path" || { tools_error "cannot read binary file: $path" "$out"; return 1; }
 
     tmp="$(mktemp)"
-    tool_exec_read_file "$path" "$offset" "$limit" "$tmp"
+    awk -v s="$offset" -v e="$(( offset + limit - 1 ))" \
+      'NR >= s && NR <= e { printf "%6d  %s\n", NR, $0 }' "$path" > "$tmp"
+    raw_size="$(wc -c < "$tmp" | tr -d ' ')"
+    (( raw_size > TOOLS_OUTPUT_CAP )) && truncated=true
+    tools_truncate_file "$tmp"
+
     total="$(wc -l < "$path" | tr -d ' ')"
-    jq -n --rawfile c "$tmp" --argjson total "$total" \
-      '{content: $c, total_lines: $total}' > "$out"
+    end_line=$(( offset + limit - 1 ))
+    (( end_line > total )) && end_line="$total"
+    (( total == 0 )) && end_line=0
+
+    jq -n \
+      --rawfile c "$tmp" \
+      --argjson total "$total" \
+      --argjson start "$offset" \
+      --argjson end "$end_line" \
+      --argjson trunc "$truncated" \
+      '{content: $c, total_lines: $total, start_line: $start, end_line: $end, truncated: $trunc}' > "$out"
     rm -f "$tmp"
     return 0
   }
 
-  # Direct low-level file writer (creates parent directories if absent).
+  # Direct low-level atomic file writer (creates parent directories if absent).
   #   $1 path   $2 content string
   tool_exec_write_file() {
-    local path="$1" content="$2" parent
+    local path="$1" content="$2" parent tmp
     parent="$(dirname "$path")"
     [[ -d "$parent" ]] || mkdir -p "$parent" 2>/dev/null || return 1
-    printf '%s' "$content" > "$path" 2>/dev/null
+    tmp="$(mktemp "$parent/.osb-write.XXXXXX")" || return 1
+    _tools_copy_mode "$path" "$tmp"
+    if printf '%s' "$content" > "$tmp" 2>/dev/null && mv "$tmp" "$path" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$tmp"
+    return 1
   }
 
   # JSON tool: write_file(path, content)
   #   $1 args JSON file   $2 out JSON file   $3 optional approved flag (0|1)
   tool_write_file() {
-    local args="$1" out="$2" approved="${3:-0}" path parent rc
-    tools_has_jq || { tools_error "jq is required for JSON tool dispatch" "$out"; return 1; }
+    local args="$1" out="$2" approved="${3:-0}" path parent tmp rc
+    tools_require_json "$args" "$out" || return 1
 
     path="$(jq -r '.path // ""' "$args")"
     [[ -n "$path" ]] || { tools_error "path is empty" "$out"; return 1; }
+    [[ ! -d "$path" ]] || { tools_error "path is a directory: $path" "$out"; return 1; }
 
     tools_check_approval "write_file: $path" "$approved"
     rc=$?
@@ -83,10 +127,17 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
       }
     fi
 
-    if jq -j '.content // ""' "$args" > "$path" 2>/dev/null; then
+    tmp="$(mktemp "$parent/.osb-write.XXXXXX" 2>/dev/null || true)"
+    if [[ -z "$tmp" ]]; then
+      tools_error "cannot write $path (permission or missing folder)" "$out"
+      return 1
+    fi
+    _tools_copy_mode "$path" "$tmp"
+    if jq -j '.content // ""' "$args" > "$tmp" 2>/dev/null && mv "$tmp" "$path" 2>/dev/null; then
       jq -n --arg p "$path" '{ok: true, path: $p}' > "$out"
       return 0
     else
+      rm -f "$tmp"
       tools_error "cannot write $path (permission or missing folder)" "$out"
       return 1
     fi
@@ -96,13 +147,14 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
   # Exact literal string replacement; requires old_text to appear exactly once.
   #   $1 args JSON file   $2 out JSON file   $3 optional approved flag (0|1)
   tool_edit_file() {
-    local args="$1" out="$2" approved="${3:-0}" path count tmp rc
-    tools_has_jq || { tools_error "jq is required for JSON tool dispatch" "$out"; return 1; }
+    local args="$1" out="$2" approved="${3:-0}" path count parent tmp rc
+    tools_require_json "$args" "$out" || return 1
 
     path="$(jq -r '.path // ""' "$args")"
     [[ -n "$path" ]] || { tools_error "path is empty" "$out"; return 1; }
     [[ -f "$path" ]] || { tools_error "not a file: $path" "$out"; return 1; }
     [[ -r "$path" ]] || { tools_error "permission denied: $path" "$out"; return 1; }
+    _tools_is_text_file "$path" || { tools_error "cannot edit binary file: $path" "$out"; return 1; }
 
     count="$(jq -Rs --slurpfile a "$args" '($a[0].old_text // "") as $o
       | if $o == "" then -1 else (split($o) | length - 1) end' "$path" 2>/dev/null || true)"
@@ -123,7 +175,13 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
       return 1
     fi
 
-    tmp="$(mktemp)"
+    parent="$(dirname "$path")"
+    tmp="$(mktemp "$parent/.osb-edit.XXXXXX" 2>/dev/null || true)"
+    if [[ -z "$tmp" ]]; then
+      tools_error "cannot create temp file in $parent" "$out"
+      return 1
+    fi
+    _tools_copy_mode "$path" "$tmp"
     jq -Rsj --slurpfile a "$args" 'split($a[0].old_text) | join($a[0].new_text // "")' "$path" > "$tmp"
 
     tools_check_approval "edit_file: $path" "$approved"
@@ -138,8 +196,7 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
       return 1
     fi
 
-    if cat "$tmp" > "$path" 2>/dev/null; then
-      rm -f "$tmp"
+    if mv "$tmp" "$path" 2>/dev/null; then
       jq -n --arg p "$path" '{ok: true, path: $p}' > "$out"
       return 0
     else
