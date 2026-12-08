@@ -23,6 +23,7 @@ ADMIN_CRIT=5
 : "${ADMIN_YES:=0}"
 : "${ADMIN_DRY_RUN:=0}"
 : "${ADMIN_QUIET:=0}"
+: "${ADMIN_JSON:=0}"
 
 [[ "$OSBUDDY_WARN_PCT" =~ ^[0-9]+$ ]] || OSBUDDY_WARN_PCT=70
 [[ "$OSBUDDY_CRIT_PCT" =~ ^[0-9]+$ ]] || OSBUDDY_CRIT_PCT=90
@@ -386,7 +387,71 @@ admin_format_epoch() {
   date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M'
 }
 
-# Parse shared flags (-y/--yes, -n/--dry-run, -q/--quiet) before "--",
+admin_is_root() {
+  (( EUID == 0 ))
+}
+
+# ---- Pure-Bash JSON helpers (zero jq dependency) ----
+admin_json_escape() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '"%s"' "$s"
+}
+
+# Format one JSON key:value pair.
+#   $1 key   $2 value   $3 type (str|num|bool|raw; default str)
+admin_json_kv() {
+  local key="$1" val="${2:-}" kind="${3:-str}"
+  printf '%s:' "$(admin_json_escape "$key")"
+  case "$kind" in
+    num)
+      if [[ "$val" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
+        printf '%s' "$val"
+      else
+        printf '0'
+      fi
+      ;;
+    bool)
+      if [[ "$val" == true || "$val" == 1 ]]; then
+        printf 'true'
+      else
+        printf 'false'
+      fi
+      ;;
+    raw)
+      printf '%s' "${val:-null}"
+      ;;
+    *)
+      admin_json_escape "$val"
+      ;;
+  esac
+}
+
+# Join pre-formatted "key":value fragments into a JSON object.
+admin_json_object() {
+  local out="" part
+  for part in "$@"; do
+    [[ -n "$part" ]] || continue
+    out+="${out:+,}$part"
+  done
+  printf '{%s}' "$out"
+}
+
+# Join pre-formatted JSON values into a JSON array.
+admin_json_array() {
+  local out="" item
+  for item in "$@"; do
+    [[ -n "$item" ]] || continue
+    out+="${out:+,}$item"
+  done
+  printf '[%s]' "$out"
+}
+
+# Parse shared flags (-y/--yes, -n/--dry-run, -q/--quiet, -j/--json) before "--",
 # storing remaining positional arguments in ADMIN_ARGS.
 ADMIN_ARGS=()
 admin_parse_flags() {
@@ -402,6 +467,7 @@ admin_parse_flags() {
       -y|--yes)     ADMIN_YES=1 ;;
       -n|--dry-run) ADMIN_DRY_RUN=1 ;;
       -q|--quiet)   ADMIN_QUIET=1 ;;
+      -j|--json)    ADMIN_JSON=1 ;;
       *)            ADMIN_ARGS+=("$arg") ;;
     esac
   done
