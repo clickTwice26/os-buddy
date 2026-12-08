@@ -10,6 +10,8 @@ source "$ROOT/src/security/policy.sh"
 source "$ROOT/src/security/approval.sh"
 source "$ROOT/src/security/audit.sh"
 source "$ROOT/src/security/redact.sh"
+source "$ROOT/src/security/gate.sh"
+source "$ROOT/src/security/gate.sh"
 
 # ---------------------------------------------------------------------
 # 1. check_safety verdict table (ALLOW / ASK / BLOCK)
@@ -293,5 +295,74 @@ assert_contains "$(cat "$REDACT_FILE")" "ok=true" "redact_file keeps clean lines
 REDACT_LINK="$TEST_TMP/output-link.txt"
 ln -s "$REDACT_FILE" "$REDACT_LINK"
 redact_file "$REDACT_LINK" && fail "redact_file refuses symlink" || pass "redact_file refuses symlink"
+
+# ---------------------------------------------------------------------
+# 7. Unified tool gate middleware (src/security/gate.sh + dispatcher.sh)
+# ---------------------------------------------------------------------
+source "$ROOT/src/tools/dispatcher.sh"
+
+GATE_ARGS="$TEST_TMP/gate-args.json"
+GATE_OUT="$TEST_TMP/gate-out.json"
+
+# 7a. ALLOW command executes and redacts secrets from stdout
+jq -n '{command: "echo TOKEN=topsecret123", reason: "inspect"}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch run_command "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 0 "$rc" "gate runs ALLOW command"
+assert_not_contains "$(cat "$GATE_OUT")" "topsecret123" "gate redacts secret from command stdout"
+assert_contains "$(cat "$GATE_OUT")" "[REDACTED]" "gate replaces secret in command stdout"
+
+# 7b. BLOCK command never runs and returns blocked JSON error
+jq -n '{command: "rm -rf /", reason: "wipe"}' > "$GATE_ARGS"
+rc=0
+OSBUDDY_YES=1 SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch run_command "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 2 "$rc" "gate blocks rm -rf / even with OSBUDDY_YES=1"
+assert_contains "$(jq -r '.error' "$GATE_OUT")" "blocked by security policy" "gate writes blocked error JSON"
+
+# 7c. read_file on sensitive .env is gated and denied non-interactively
+printf 'GEMINI_API_KEY=secret_env_val\n' > "$TEST_TMP/.env"
+jq -n --arg p "$TEST_TMP/.env" '{path: $p, reason: "read env"}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch read_file "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate denies sensitive read_file non-interactively"
+assert_not_contains "$(cat "$GATE_OUT")" "secret_env_val" "gate prevents leaking .env content"
+
+# 7d. read_file on normal file succeeds and redacts embedded secret
+printf 'line1\nAPI_KEY=embedded_secret_88\n' > "$TEST_TMP/notes.txt"
+jq -n --arg p "$TEST_TMP/notes.txt" '{path: $p}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch read_file "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 0 "$rc" "gate allows normal read_file"
+assert_not_contains "$(cat "$GATE_OUT")" "embedded_secret_88" "gate redacts secret from read_file content"
+assert_contains "$(cat "$GATE_OUT")" "line1" "gate preserves non-secret read_file content"
+
+# 7e. write_file traversal to critical path is blocked; normal write asks & executes on y
+jq -n '{path: "/tmp/../etc/passwd", content: "x"}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch write_file "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 2 "$rc" "gate blocks path-traversal write_file"
+
+GATE_TARGET="$TEST_TMP/gate-written.txt"
+jq -n --arg p "$GATE_TARGET" '{path: $p, content: "hello gate", reason: "save"}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch write_file "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate denies write_file when non-interactive"
+[[ ! -e "$GATE_TARGET" ]] && pass "denied write_file creates no file" || fail "denied write_file creates no file"
+
+rc=0
+SECURITY_ALLOW_PIPED_PROMPT=1 bash -c '
+  export OSBUDDY_AUDIT_ENABLED=0
+  source "$1/src/security/gate.sh"
+  source "$1/src/tools/dispatcher.sh"
+  printf "y\n" | security_run_tool tools_dispatch write_file "$2" "$3"
+' _ "$ROOT" "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 0 "$rc" "gate approves write_file on user y"
+assert_eq "hello gate" "$(cat "$GATE_TARGET")" "approved write_file writes exact content"
+
+# 7f. Unknown tool names fail closed
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_gate_tool "evil_tool" "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate rejects unknown tool names"
+assert_contains "$(jq -r '.error' "$GATE_OUT")" "unknown or unpermitted tool" "gate reports unknown tool error"
 
 finish

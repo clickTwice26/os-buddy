@@ -6,6 +6,7 @@ OS-Buddy places a deterministic, fail-closed Bash security layer between the AI 
 
 | Module | Responsibility |
 |---|---|
+| `src/security/gate.sh` | Unified middleware (`security_run_tool`, `security_gate_tool`, `security_sanitize_tool_result`) loading the full security stack |
 | `src/security/policy.sh` | Command/action classifier (`check_safety`) returning `ALLOW`, `ASK`, or `BLOCK` |
 | `src/security/approval.sh` | Interactive `[y/N]` user prompt, session allowlist, and `authorize_action` execution gate |
 | `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`) with symlink & log-injection protection |
@@ -36,7 +37,15 @@ Every shell command or structured tool action (`run_command: ...`, `write_file: 
 
 ## Integrating with `src/tools/`
 
-`src/tools/common.sh` delegates tool approval checks to `TOOLS_APPROVAL_HOOK`. Wire the security gate into the tool runner with:
+`src/security/gate.sh` loads the full security stack and wraps any JSON tool dispatcher (such as `tools_dispatch` in `src/tools/dispatcher.sh`) with policy enforcement, `[y/N]` approval, audit logging, and output redaction:
+
+```bash
+source "src/security/gate.sh"
+source "src/tools/dispatcher.sh"
+security_run_tool tools_dispatch "$tool_name" "$args_json" "$out_json"
+```
+
+Alternatively, `src/tools/common.sh` delegates tool approval checks to `TOOLS_APPROVAL_HOOK`, which can be wired directly with:
 
 ```bash
 source "src/security/approval.sh"
@@ -58,6 +67,7 @@ Exit codes returned by `authorize_action`:
 | `SECURITY_ALLOW_PIPED_PROMPT` | `0` | Set to `1` in controlled tests reading `[y/N]` from piped stdin |
 | `OSBUDDY_AUDIT_ENABLED` | `1` | Set to `0` to disable security audit logging |
 | `OSBUDDY_AUDIT_LOG` | `${XDG_STATE_HOME:-$HOME/.local/state}/os-buddy/security-audit.log` | Audit log destination path |
+| `OSBUDDY_REDACT_OUTPUT` | `1` | Set to `0` to disable automatic secret redaction in `security_sanitize_tool_result` |
 
 ## Verification
 
