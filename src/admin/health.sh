@@ -3,7 +3,7 @@
 # Works offline on Linux and macOS (POSIX/Bash compatible).
 #
 # Usage:
-#   health.sh [--short] [-h|--help]
+#   health.sh [--short] [--watch [SEC]] [--count N] [--json] [-h|--help]
 
 set -u
 set -o pipefail
@@ -19,12 +19,15 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_HEALTH_LOADED:-}" ]]; then
 
   health_usage() {
     cat <<'EOF'
-Usage: health.sh [--short]
+Usage: health.sh [--short] [--watch [SEC]] [--count N] [--json]
 
 Shows uptime, CPU usage, load, memory, swap and the fullest disk,
 each with a bar, then one overall verdict.
 
-  -s, --short   print a single-line summary instead of the full report
+  -s, --short        print a single-line summary instead of the full report
+  -w, --watch [SEC]  refresh continuously every SEC seconds (default 2)
+  -c, --count N      stop after N watch iterations (default: unlimited)
+  -j, --json         emit machine-readable JSON output
 
 Exit code: 0 healthy, 4 warning, 5 critical, 1 error, 2 usage error.
 Levels: OSBUDDY_WARN_PCT (default 70) and OSBUDDY_CRIT_PCT (default 90).
@@ -207,10 +210,17 @@ EOF
 
   HEALTH_CORES=1
   HEALTH_ROWS=()
+  HEALTH_UPTIME_SEC=0
+  HEALTH_LOAD_1=0 HEALTH_LOAD_5=0 HEALTH_LOAD_15=0 HEALTH_LOAD_PCT=0
+  HEALTH_CPU_PCT=0
+  HEALTH_MEM_TOTAL_KB=0 HEALTH_MEM_USED_KB=0 HEALTH_MEM_PCT=0
+  HEALTH_SWAP_TOTAL_KB=0 HEALTH_SWAP_USED_KB=0 HEALTH_SWAP_PCT=0
+  HEALTH_DISK_MOUNT="/" HEALTH_DISK_SIZE_KB=0 HEALTH_DISK_USED_KB=0 HEALTH_DISK_PCT=0
 
   health_collect() {
     local load l1 l5 l15 load_pct cpu mem total used st su disk mount dsize dused dpct
     HEALTH_CORES="$(health_cores)"
+    HEALTH_UPTIME_SEC="$(health_uptime_seconds)"
     load="$(health_load)"
     read -r l1 l5 l15 <<< "${load:-0 0 0}"
     load_pct="$(LC_NUMERIC=C awk -v l="${l1:-0}" -v c="$HEALTH_CORES" 'BEGIN { printf "%d", l * 100 / c + 0.5 }')"
@@ -223,14 +233,28 @@ EOF
     disk="$(disk_list | LC_NUMERIC=C sort -t $'\t' -k6,6n | tail -n 1 || true)"
     IFS=$'\t' read -r mount _ dsize dused _ dpct <<< "${disk:-/	-	0	0	0	0}"
 
+    HEALTH_LOAD_1="${l1:-0}" HEALTH_LOAD_5="${l5:-0}" HEALTH_LOAD_15="${l15:-0}"
+    HEALTH_LOAD_PCT="$load_pct"
+    HEALTH_CPU_PCT="$cpu"
+    HEALTH_MEM_TOTAL_KB="${total:-0}"
+    HEALTH_MEM_USED_KB="${used:-0}"
+    HEALTH_MEM_PCT="$(health_pct "$HEALTH_MEM_USED_KB" "$HEALTH_MEM_TOTAL_KB")"
+    HEALTH_SWAP_TOTAL_KB="${st:-0}"
+    HEALTH_SWAP_USED_KB="${su:-0}"
+    HEALTH_SWAP_PCT="$(health_pct "$HEALTH_SWAP_USED_KB" "$HEALTH_SWAP_TOTAL_KB")"
+    HEALTH_DISK_MOUNT="${mount:-/}"
+    HEALTH_DISK_SIZE_KB="${dsize:-0}"
+    HEALTH_DISK_USED_KB="${dused:-0}"
+    HEALTH_DISK_PCT="${dpct:-0}"
+
     HEALTH_ROWS=()
-    HEALTH_ROWS+=("CPU usage|$cpu|measured over 0.5 s")
-    HEALTH_ROWS+=("Load (1 min)|$load_pct|$l1 / $l5 / $l15 on $HEALTH_CORES cores")
-    HEALTH_ROWS+=("Memory|$(health_pct "${used:-0}" "${total:-0}")|$(admin_human_kb "${used:-0}") of $(admin_human_kb "${total:-0}")")
-    if (( ${st:-0} > 0 )); then
-      HEALTH_ROWS+=("Swap|$(health_pct "${su:-0}" "$st")|$(admin_human_kb "${su:-0}") of $(admin_human_kb "$st")")
+    HEALTH_ROWS+=("CPU usage|$HEALTH_CPU_PCT|measured over 0.5 s")
+    HEALTH_ROWS+=("Load (1 min)|$HEALTH_LOAD_PCT|$HEALTH_LOAD_1 / $HEALTH_LOAD_5 / $HEALTH_LOAD_15 on $HEALTH_CORES cores")
+    HEALTH_ROWS+=("Memory|$HEALTH_MEM_PCT|$(admin_human_kb "$HEALTH_MEM_USED_KB") of $(admin_human_kb "$HEALTH_MEM_TOTAL_KB")")
+    if (( HEALTH_SWAP_TOTAL_KB > 0 )); then
+      HEALTH_ROWS+=("Swap|$HEALTH_SWAP_PCT|$(admin_human_kb "$HEALTH_SWAP_USED_KB") of $(admin_human_kb "$HEALTH_SWAP_TOTAL_KB")")
     fi
-    HEALTH_ROWS+=("Disk ${mount:-/}|${dpct:-0}|$(admin_human_kb "${dused:-0}") of $(admin_human_kb "${dsize:-0}")")
+    HEALTH_ROWS+=("Disk $HEALTH_DISK_MOUNT|$HEALTH_DISK_PCT|$(admin_human_kb "$HEALTH_DISK_USED_KB") of $(admin_human_kb "$HEALTH_DISK_SIZE_KB")")
   }
 
   health_table() {
@@ -280,17 +304,68 @@ EOF
     return "$status"
   }
 
-  admin_cmd_health() {
-    local short=0 status=0 arg summary="" row name pct detail badge="ok"
-    for arg in "$@"; do
-      case "$arg" in
-        -h|--help)  health_usage; return 0 ;;
-        -s|--short) short=1 ;;
-        *)          admin_error "unknown argument: $arg"; health_usage >&2; return "$ADMIN_USAGE" ;;
-      esac
+  health_to_json() {
+    local status="$1" overall="ok" row name pct detail level
+    local -a res_json=()
+    (( status == ADMIN_WARN )) && overall="warn"
+    (( status == ADMIN_CRIT )) && overall="crit"
+
+    for row in ${HEALTH_ROWS[@]+"${HEALTH_ROWS[@]}"}; do
+      IFS='|' read -r name pct detail <<< "$row"
+      level="$(viz_level "$pct")"
+      res_json+=("$(admin_json_object \
+        "$(admin_json_kv name "$name")" \
+        "$(admin_json_kv pct "$pct" num)" \
+        "$(admin_json_kv detail "$detail")" \
+        "$(admin_json_kv level "$level")")")
     done
 
+    local load_json mem_json swap_json disk_json
+    load_json="$(admin_json_object \
+      "$(admin_json_kv m1 "$HEALTH_LOAD_1" num)" \
+      "$(admin_json_kv m5 "$HEALTH_LOAD_5" num)" \
+      "$(admin_json_kv m15 "$HEALTH_LOAD_15" num)" \
+      "$(admin_json_kv pct "$HEALTH_LOAD_PCT" num)")"
+    mem_json="$(admin_json_object \
+      "$(admin_json_kv total_kb "$HEALTH_MEM_TOTAL_KB" num)" \
+      "$(admin_json_kv used_kb "$HEALTH_MEM_USED_KB" num)" \
+      "$(admin_json_kv pct "$HEALTH_MEM_PCT" num)")"
+    swap_json="$(admin_json_object \
+      "$(admin_json_kv total_kb "$HEALTH_SWAP_TOTAL_KB" num)" \
+      "$(admin_json_kv used_kb "$HEALTH_SWAP_USED_KB" num)" \
+      "$(admin_json_kv pct "$HEALTH_SWAP_PCT" num)")"
+    disk_json="$(admin_json_object \
+      "$(admin_json_kv mount "$HEALTH_DISK_MOUNT")" \
+      "$(admin_json_kv size_kb "$HEALTH_DISK_SIZE_KB" num)" \
+      "$(admin_json_kv used_kb "$HEALTH_DISK_USED_KB" num)" \
+      "$(admin_json_kv pct "$HEALTH_DISK_PCT" num)")"
+
+    admin_json_object \
+      "$(admin_json_kv status "$overall")" \
+      "$(admin_json_kv host "$(uname -n)")" \
+      "$(admin_json_kv os "$(health_os)")" \
+      "$(admin_json_kv kernel "$(uname -sr)")" \
+      "$(admin_json_kv arch "$(uname -m)")" \
+      "$(admin_json_kv uptime_seconds "$HEALTH_UPTIME_SEC" num)" \
+      "$(admin_json_kv cores "$HEALTH_CORES" num)" \
+      "$(admin_json_kv cpu_pct "$HEALTH_CPU_PCT" num)" \
+      "$(admin_json_kv load "$load_json" raw)" \
+      "$(admin_json_kv memory "$mem_json" raw)" \
+      "$(admin_json_kv swap "$swap_json" raw)" \
+      "$(admin_json_kv disk "$disk_json" raw)" \
+      "$(admin_json_kv resources "$(admin_json_array ${res_json[@]+"${res_json[@]}"})" raw)"
+    printf '\n'
+  }
+
+  health_render_once() {
+    local short="$1" status=0 summary="" row name pct detail badge="ok"
     health_collect
+
+    if (( ${ADMIN_JSON:-0} == 1 )); then
+      health_status_only || status=$?
+      health_to_json "$status"
+      return "$status"
+    fi
 
     if (( short == 1 )); then
       health_status_only || status=$?
@@ -312,7 +387,7 @@ EOF
     viz_kv "Host" "$(uname -n)"
     viz_kv "OS" "$(health_os)"
     viz_kv "Kernel" "$(uname -sr) ($(uname -m))"
-    viz_kv "Uptime" "$(health_format_uptime "$(health_uptime_seconds)")"
+    viz_kv "Uptime" "$(health_format_uptime "$HEALTH_UPTIME_SEC")"
     viz_kv "CPU cores" "$HEALTH_CORES"
 
     viz_section "Resources"
@@ -325,6 +400,87 @@ EOF
       "$ADMIN_WARN") viz_badge warn "System needs attention soon" ;;
       *)             viz_badge crit "System needs attention now" ;;
     esac
+    return "$status"
+  }
+
+  admin_cmd_health() {
+    local short=0 watch=0 interval=2 count=0 i=0 iter=0 status=0 arg next
+    local -a args=("$@")
+    while (( i < ${#args[@]} )); do
+      arg="${args[i]}"
+      case "$arg" in
+        -h|--help)
+          health_usage
+          return 0
+          ;;
+        -s|--short)
+          short=1
+          ;;
+        -w|--watch)
+          watch=1
+          next="${args[i+1]:-}"
+          if [[ -n "$next" && "$next" != -* ]]; then
+            admin_is_uint "$next" && (( next > 0 )) || {
+              admin_error "--watch interval must be a positive integer: $next"
+              return "$ADMIN_USAGE"
+            }
+            interval="$next"
+            i=$(( i + 1 ))
+          fi
+          ;;
+        --watch=*)
+          watch=1
+          next="${arg#--watch=}"
+          admin_is_uint "$next" && (( next > 0 )) || {
+            admin_error "--watch interval must be a positive integer: $next"
+            return "$ADMIN_USAGE"
+          }
+          interval="$next"
+          ;;
+        -c|--count)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--count requires a number"; return "$ADMIN_USAGE"; }
+          next="${args[i]}"
+          admin_is_uint "$next" && (( next > 0 )) || {
+            admin_error "--count must be a positive integer: $next"
+            return "$ADMIN_USAGE"
+          }
+          count="$next"
+          ;;
+        --count=*)
+          next="${arg#--count=}"
+          admin_is_uint "$next" && (( next > 0 )) || {
+            admin_error "--count must be a positive integer: $next"
+            return "$ADMIN_USAGE"
+          }
+          count="$next"
+          ;;
+        *)
+          admin_error "unknown argument: $arg"
+          health_usage >&2
+          return "$ADMIN_USAGE"
+          ;;
+      esac
+      i=$(( i + 1 ))
+    done
+
+    if (( watch == 0 )); then
+      health_render_once "$short"
+      return $?
+    fi
+
+    trap 'return 0' INT TERM
+    while true; do
+      (( iter > 0 )) && [[ -t 1 ]] && printf '\033[H\033[J'
+      status=0
+      health_render_once "$short" || status=$?
+      iter=$(( iter + 1 ))
+      if (( count > 0 && iter >= count )); then
+        break
+      fi
+      sleep "$interval"
+    done
+    trap - INT TERM
     return "$status"
   }
 fi
