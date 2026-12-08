@@ -22,6 +22,10 @@ ADMIN_CRIT=5
 : "${OSBUDDY_CRIT_PCT:=90}"
 : "${ADMIN_YES:=0}"
 : "${ADMIN_DRY_RUN:=0}"
+: "${ADMIN_QUIET:=0}"
+
+[[ "$OSBUDDY_WARN_PCT" =~ ^[0-9]+$ ]] || OSBUDDY_WARN_PCT=70
+[[ "$OSBUDDY_CRIT_PCT" =~ ^[0-9]+$ ]] || OSBUDDY_CRIT_PCT=90
 
 # ---- Terminal capabilities (colors & box-drawing) ----
 admin_init_display() {
@@ -65,8 +69,14 @@ admin_init_display() {
 admin_init_display
 
 # ---- Diagnostic messages (stderr) ----
-admin_info()    { printf '%s==>%s %s\n'      "${UI_BLUE}"   "${UI_RESET}" "$*" >&2; }
-admin_success() { printf '%sok:%s %s\n'      "${UI_GREEN}"  "${UI_RESET}" "$*" >&2; }
+admin_info() {
+  [[ "${ADMIN_QUIET:-0}" == 1 ]] && return 0
+  printf '%s==>%s %s\n' "${UI_BLUE}" "${UI_RESET}" "$*" >&2
+}
+admin_success() {
+  [[ "${ADMIN_QUIET:-0}" == 1 ]] && return 0
+  printf '%sok:%s %s\n' "${UI_GREEN}" "${UI_RESET}" "$*" >&2
+}
 admin_warn()    { printf '%swarning:%s %s\n' "${UI_YELLOW}" "${UI_RESET}" "$*" >&2; }
 admin_error()   { printf '%serror:%s %s\n'   "${UI_RED}"    "${UI_RESET}" "$*" >&2; }
 
@@ -130,17 +140,24 @@ viz_width() {
 }
 
 viz_repeat() {
-  local out="" i
-  for (( i = 0; i < $2; i++ )); do out+="$1"; done
+  local str="${1:-}" count="${2:-0}" out="" i
+  [[ "$count" =~ ^[0-9]+$ ]] || return 0
+  (( count > 0 )) || return 0
+  for (( i = 0; i < count; i++ )); do out+="$str"; done
   printf '%s' "$out"
 }
 
 viz_len() {
-  local s="$1" code
+  local s="$1" code stripped
   for code in "$VIZ_RED" "$VIZ_GREEN" "$VIZ_YELLOW" "$VIZ_CYAN" \
               "$VIZ_DIM" "$VIZ_BOLD" "$VIZ_RESET"; do
     [[ -n "$code" ]] && s="${s//"$code"/}"
   done
+  # Strip any remaining ANSI CSI escape sequences for accurate width calculation.
+  if [[ "$s" == *$'\e['* ]]; then
+    stripped="$(printf '%s' "$s" | sed -E $'s/\x1b\\[[0-9;]*[A-Za-z]//g')"
+    s="$stripped"
+  fi
   printf '%s' "${#s}"
 }
 
@@ -263,6 +280,8 @@ admin_human_kb() {
 
 admin_human_age() {
   local s="${1:-0}"
+  [[ "$s" =~ ^-?[0-9]+$ ]] || s=0
+  (( s < 0 )) && s=0
   if   (( s >= 86400 )); then printf '%dd %dh' $(( s / 86400 )) $(( s % 86400 / 3600 ))
   elif (( s >= 3600 ));  then printf '%dh %dm' $(( s / 3600 )) $(( s % 3600 / 60 ))
   elif (( s >= 60 ));    then printf '%dm' $(( s / 60 ))
@@ -271,12 +290,44 @@ admin_human_age() {
 }
 
 admin_cut() {
-  local text="$1" n="$2"
-  if (( ${#text} > n )); then printf '%s...' "${text:0:n-3}"; else printf '%s' "$text"; fi
+  local text="$1" n="${2:-0}"
+  (( n <= 0 )) && return 0
+  if (( ${#text} <= n )); then
+    printf '%s' "$text"
+  elif (( n <= 3 )); then
+    printf '%s' "${text:0:n}"
+  else
+    printf '%s...' "${text:0:n-3}"
+  fi
 }
 
 admin_worse() {
   if (( $2 > $1 )); then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+
+admin_is_uint() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]]
+}
+
+admin_clamp_pct() {
+  local v="${1:-0}"
+  [[ "$v" =~ ^-?[0-9]+$ ]] || { printf '0'; return 0; }
+  if (( v < 0 )); then printf '0'
+  elif (( v > 100 )); then printf '100'
+  else printf '%s' "$v"
+  fi
+}
+
+admin_require_cmd() {
+  local cmd missing=""
+  for cmd in "$@"; do
+    command -v "$cmd" >/dev/null 2>&1 || missing="$missing $cmd"
+  done
+  if [[ -n "$missing" ]]; then
+    admin_error "missing required command(s):$missing"
+    return "$ADMIN_ERR"
+  fi
+  return 0
 }
 
 admin_os_type() {
@@ -284,12 +335,29 @@ admin_os_type() {
 }
 
 # Portable absolute path resolution (macOS older than 12.3 lacks readlink -f).
+# Handles trailing slashes and non-existent leaf paths safely.
 admin_abspath() {
-  local target="$1"
+  local target="${1:-}" dir base
+  [[ -n "$target" ]] || return 1
+  while [[ "$target" != "/" && "$target" == */ ]]; do
+    target="${target%/}"
+  done
   if [[ -d "$target" ]]; then
     (cd -P "$target" && pwd)
+    return $?
+  fi
+  dir="$(dirname "$target")"
+  base="$(basename "$target")"
+  if [[ -d "$dir" ]]; then
+    dir="$(cd -P "$dir" && pwd)" || return 1
+    [[ "$dir" == "/" ]] && printf '/%s\n' "$base" || printf '%s/%s\n' "$dir" "$base"
+    return 0
+  fi
+  # Fallback when parent directory does not yet exist.
+  if [[ "$target" == /* ]]; then
+    printf '%s\n' "$target"
   else
-    printf '%s/%s\n' "$(cd -P "$(dirname "$target")" && pwd)" "$(basename "$target")"
+    printf '%s/%s\n' "${PWD%/}" "$target"
   fi
 }
 
@@ -318,16 +386,22 @@ admin_format_epoch() {
   date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M'
 }
 
-# Parse shared --yes/-y and --dry-run/-n flags out of an argument list,
+# Parse shared flags (-y/--yes, -n/--dry-run, -q/--quiet) before "--",
 # storing remaining positional arguments in ADMIN_ARGS.
 ADMIN_ARGS=()
 admin_parse_flags() {
-  local arg
+  local arg stop_opts=0
   ADMIN_ARGS=()
   for arg in "$@"; do
+    if (( stop_opts == 1 )); then
+      ADMIN_ARGS+=("$arg")
+      continue
+    fi
     case "$arg" in
+      --)           stop_opts=1 ;;
       -y|--yes)     ADMIN_YES=1 ;;
       -n|--dry-run) ADMIN_DRY_RUN=1 ;;
+      -q|--quiet)   ADMIN_QUIET=1 ;;
       *)            ADMIN_ARGS+=("$arg") ;;
     esac
   done
