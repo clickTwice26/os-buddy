@@ -570,4 +570,34 @@ assert_not_contains "$always_after" "mkdir" "approval_revoke_always removes mkdi
 assert_contains "$always_after" "touch" "approval_revoke_always keeps touch"
 approval_reset_session
 
+# ---------------------------------------------------------------------
+# 12. Security CLI entrypoint (src/security/cli.sh)
+# ---------------------------------------------------------------------
+CLI="$ROOT/src/security/cli.sh"
+assert_eq "ALLOW" "$(bash "$CLI" check "ls -la")" "cli check prints ALLOW"
+assert_eq "BLOCK" "$(bash "$CLI" check "rm -rf /")" "cli check prints BLOCK"
+
+cli_json="$(bash "$CLI" check --json "sudo apt update")"
+assert_eq "ASK" "$(jq -r '.verdict' <<< "$cli_json")" "cli check --json reports verdict"
+assert_eq "apt" "$(jq -r '.program' <<< "$cli_json")" "cli check --json reports program"
+
+rc=0
+bash "$CLI" check --strict "ls -la" >/dev/null || rc=$?
+assert_eq 0 "$rc" "cli check --strict returns 0 on ALLOW"
+rc=0
+bash "$CLI" check --strict "mkdir /tmp/x" >/dev/null || rc=$?
+assert_eq 1 "$rc" "cli check --strict returns 1 on ASK"
+rc=0
+bash "$CLI" check --strict "rm -rf /" >/dev/null || rc=$?
+assert_eq 2 "$rc" "cli check --strict returns 2 on BLOCK"
+
+cli_self="$(OSBUDDY_AUDIT_LOG="$AUDIT_FILE" bash "$CLI" self-check --json)"
+assert_eq "true" "$(jq -r '.ok' <<< "$cli_self")" "cli self-check --json passes"
+
+cli_audit="$(OSBUDDY_AUDIT_LOG="$AUDIT_FILE" bash "$CLI" audit summary --json)"
+assert_eq "true" "$(jq -r '.exists' <<< "$cli_audit")" "cli audit summary --json works"
+
+cli_redact="$(printf 'TOKEN=cli_secret_91\n' | bash "$CLI" redact)"
+assert_not_contains "$cli_redact" "cli_secret_91" "cli redact filters stdin secrets"
+
 finish

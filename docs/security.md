@@ -7,6 +7,7 @@ OS-Buddy places a deterministic, fail-closed Bash security layer between the AI 
 | Module | Responsibility |
 |---|---|
 | `src/security/gate.sh` | Unified middleware (`security_run_tool`, `security_gate_tool`, `security_sanitize_tool_result`, `security_self_check`) loading the full security stack |
+| `src/security/cli.sh` | Operator CLI and sourceable `security_cli` entrypoint (`check`, `self-check`, `audit`, `redact`) |
 | `src/security/policy.sh` | Command/action classifier (`check_safety`) returning `ALLOW`, `ASK`, or `BLOCK` |
 | `src/security/approval.sh` | Interactive `[y/N]` user prompt, session allowlist, and `authorize_action` execution gate |
 | `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`, `audit_summary`) with symlink & log-injection protection |
@@ -82,4 +83,12 @@ Run the security test suite directly or as part of the repository runner:
 ```bash
 bash tests/test_security.sh
 bash tests/run.sh
+```
+
+Or inspect verdicts and audit summaries directly with the security CLI:
+
+```bash
+bash src/security/cli.sh check --json --explain "ls -la"
+bash src/security/cli.sh self-check --json
+bash src/security/cli.sh audit summary --json
 ```
