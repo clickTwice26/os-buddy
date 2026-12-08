@@ -172,6 +172,52 @@ audit_read_recent() {
 }
 
 # ---------------------------------------------------------------------
+# audit_filter [--verdict V] [--decision PREFIX] [--limit N]
+#   Filters audit log entries by verdict (ALLOW/ASK/BLOCK) and/or
+#   decision prefix (APPROVED, DENIED, BLOCKED), returning up to N
+#   matching lines (default 50).
+# ---------------------------------------------------------------------
+audit_filter() {
+  local verdict="" decision="" limit=50 log_file
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --verdict)
+        verdict="${2:-}"
+        shift 2 || return 2
+        ;;
+      --decision)
+        decision="${2:-}"
+        shift 2 || return 2
+        ;;
+      --limit)
+        limit="${2:-50}"
+        shift 2 || return 2
+        ;;
+      *)
+        return 2
+        ;;
+    esac
+  done
+
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=50
+  log_file="$(_audit_log_path)"
+  [[ -f "$log_file" && ! -L "$log_file" ]] || return 1
+
+  awk -F'\t' -v v="$verdict" -v d="$decision" '
+    {
+      ok_v = (v == "") ? 1 : 0
+      ok_d = (d == "") ? 1 : 0
+      for (i = 1; i <= NF; i++) {
+        if (v != "" && $i == ("verdict=" v)) ok_v = 1
+        if (d != "" && index($i, "decision=" d) == 1) ok_d = 1
+      }
+      if (ok_v && ok_d) print
+    }
+  ' "$log_file" | tail -n "$limit"
+}
+
+# ---------------------------------------------------------------------
 # audit_summary [--json]
 #   Summarizes event counts by verdict and decision from the audit log.
 # ---------------------------------------------------------------------

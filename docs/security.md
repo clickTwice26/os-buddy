@@ -10,7 +10,7 @@ OS-Buddy places a deterministic, fail-closed Bash security layer between the AI 
 | `src/security/cli.sh` | Operator CLI and sourceable `security_cli` entrypoint (`check`, `self-check`, `audit`, `redact`) |
 | `src/security/policy.sh` | Command/action classifier (`check_safety`) returning `ALLOW`, `ASK`, or `BLOCK` |
 | `src/security/approval.sh` | Interactive `[y/N]` user prompt, session allowlist, and `authorize_action` execution gate |
-| `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`, `audit_summary`) with symlink & log-injection protection |
+| `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`, `audit_summary`, `audit_filter`, `audit_rotate`) with symlink & log-injection protection |
 | `src/security/redact.sh` | Secret scrubber (`redact_secrets`, `redact_file`) for keys, tokens, and PEM blocks |
 
 ## Three-Tier Verdict Model (`check_safety`)
@@ -91,4 +91,5 @@ Or inspect verdicts and audit summaries directly with the security CLI:
 bash src/security/cli.sh check --json --explain "ls -la"
 bash src/security/cli.sh self-check --json
 bash src/security/cli.sh audit summary --json
+bash src/security/cli.sh audit filter --verdict BLOCK --limit 10
 ```

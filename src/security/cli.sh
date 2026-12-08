@@ -31,7 +31,7 @@ if [[ -z "${_OSBUDDY_SECURITY_CLI_LOADED:-}" ]]; then
 Usage:
   cli.sh check [--json] [--explain] [--strict] [--] <command_or_action>
   cli.sh self-check [--json]
-  cli.sh audit [summary [--json] | recent [COUNT]]
+  cli.sh audit [summary [--json] | recent [COUNT] | filter [--verdict V] [--decision D] [--limit N]]
   cli.sh redact [FILE]
   cli.sh --help
 
@@ -39,7 +39,7 @@ Subcommands:
   check       Classify a command/action (ALLOW, ASK, or BLOCK).
               With --strict, exits 0=ALLOW, 1=ASK, 2=BLOCK.
   self-check  Verify security modules, sanity verdicts, and audit hygiene.
-  audit       Show audit log summary (default) or recent entries.
+  audit       Show audit summary (default), recent entries, or filtered matches.
   redact      Scrub secrets from FILE in-place, or filter stdin to stdout.
 EOF
   }
@@ -139,6 +139,7 @@ EOF
         case "$action" in
           summary) audit_summary "$@" ;;
           recent)  audit_read_recent "$@" ;;
+          filter)  audit_filter "$@" ;;
           *)
             printf 'error: unknown audit action: %s\n' "$action" >&2
             return 2

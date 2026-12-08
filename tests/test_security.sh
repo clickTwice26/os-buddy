@@ -93,6 +93,7 @@ BLOCK|r""m -rf /
 BLOCK|r''m -rf /
 BLOCK|/bin/rm -rf /
 BLOCK|mkfs.ext4 /dev/sda1
+BLOCK|shred -n 1 /dev/sda
 BLOCK|dd if=/dev/zero of=/dev/sda
 BLOCK|echo x > /dev/sda
 BLOCK|:(){ :|:& };:
@@ -108,6 +109,7 @@ BLOCK|edit_file /etc/passwd
 BLOCK|edit_file: /var/log/../../etc/sudoers
 BLOCK|write_file //etc//fstab
 BLOCK|passwd root
+BLOCK|sudo passwd
 BLOCK|usermod -L root
 BLOCK|userdel root
 BLOCK|echo root:hacked | chpasswd
@@ -599,5 +601,17 @@ assert_eq "true" "$(jq -r '.exists' <<< "$cli_audit")" "cli audit summary --json
 
 cli_redact="$(printf 'TOKEN=cli_secret_91\n' | bash "$CLI" redact)"
 assert_not_contains "$cli_redact" "cli_secret_91" "cli redact filters stdin secrets"
+
+# ---------------------------------------------------------------------
+# 13. Audit filtering (audit_filter & cli.sh audit filter)
+# ---------------------------------------------------------------------
+OSBUDDY_AUDIT_LOG="$AUDIT_FILE"
+blk_lines="$(audit_filter --verdict BLOCK)"
+assert_contains "$blk_lines" "verdict=BLOCK" "audit_filter --verdict BLOCK returns BLOCK rows"
+assert_not_contains "$blk_lines" "verdict=ALLOW" "audit_filter --verdict BLOCK excludes ALLOW rows"
+
+den_lines="$(OSBUDDY_AUDIT_LOG="$AUDIT_FILE" bash "$CLI" audit filter --decision DENIED --limit 5)"
+assert_contains "$den_lines" "decision=DENIED" "cli audit filter --decision DENIED returns denied rows"
+assert_not_contains "$den_lines" "decision=APPROVED" "cli audit filter --decision DENIED excludes approved rows"
 
 finish
