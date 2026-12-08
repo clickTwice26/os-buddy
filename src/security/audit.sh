@@ -21,6 +21,8 @@
 _OSBUDDY_SECURITY_AUDIT_LOADED=1
 
 : "${OSBUDDY_AUDIT_ENABLED:=1}"
+: "${OSBUDDY_AUDIT_MAX_BYTES:=1048576}"
+: "${OSBUDDY_AUDIT_KEEP:=3}"
 
 # Reuse secret-scrubbing rules from redact.sh if not already loaded.
 if ! declare -F redact_secrets > /dev/null 2>&1; then
@@ -86,6 +88,46 @@ _audit_prepare_file() {
 }
 
 # ---------------------------------------------------------------------
+# audit_rotate [MAX_BYTES] [KEEP_FILES]
+#   Rotates the audit log when its size reaches MAX_BYTES (default
+#   OSBUDDY_AUDIT_MAX_BYTES, 1 MiB), keeping up to KEEP_FILES backups
+#   (.1 .. .N) with 0600 permissions. Refuses symlinks.
+# ---------------------------------------------------------------------
+audit_rotate() {
+  local max_bytes="${1:-$OSBUDDY_AUDIT_MAX_BYTES}"
+  local keep="${2:-$OSBUDDY_AUDIT_KEEP}"
+  local log_file size i src dst
+
+  [[ "$max_bytes" =~ ^[0-9]+$ ]] || max_bytes=1048576
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || keep=3
+  (( max_bytes > 0 )) || return 0
+
+  log_file="$(_audit_log_path)"
+  [[ -f "$log_file" && ! -L "$log_file" ]] || return 0
+
+  size="$(wc -c < "$log_file" | tr -d ' ')"
+  [[ "$size" =~ ^[0-9]+$ ]] || return 0
+  (( size >= max_bytes )) || return 0
+
+  for (( i = keep; i >= 2; i-- )); do
+    src="$log_file.$(( i - 1 ))"
+    dst="$log_file.$i"
+    [[ -L "$dst" ]] && return 1
+    if [[ -f "$src" && ! -L "$src" ]]; then
+      mv -f "$src" "$dst" 2>/dev/null || return 1
+      chmod 600 "$dst" 2>/dev/null || true
+    fi
+  done
+
+  [[ -L "$log_file.1" ]] && return 1
+  mv -f "$log_file" "$log_file.1" 2>/dev/null || return 1
+  chmod 600 "$log_file.1" 2>/dev/null || true
+  (umask 077 && : > "$log_file") 2>/dev/null || return 1
+  chmod 600 "$log_file" 2>/dev/null || true
+  return 0
+}
+
+# ---------------------------------------------------------------------
 # audit_log_event VERDICT DECISION ACTION [REASON]
 #   Appends one sanitized tab-delimited audit record to the audit log.
 #   Fails silently (exit 0) if logging is disabled or unwritable so the
@@ -102,6 +144,7 @@ audit_log_event() {
 
   log_file="$(_audit_log_path)"
   _audit_prepare_file "$log_file" || return 0
+  audit_rotate >/dev/null 2>&1 || true
 
   timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf 'unknown-time')"
   user_name="${USER:-$(id -un 2>/dev/null || printf 'unknown')}"

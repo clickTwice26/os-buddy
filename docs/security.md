@@ -69,6 +69,8 @@ Exit codes returned by `authorize_action`:
 | `SECURITY_ALLOW_PIPED_PROMPT` | `0` | Set to `1` in controlled tests reading `[y/N]` from piped stdin |
 | `OSBUDDY_AUDIT_ENABLED` | `1` | Set to `0` to disable security audit logging |
 | `OSBUDDY_AUDIT_LOG` | `${XDG_STATE_HOME:-$HOME/.local/state}/os-buddy/security-audit.log` | Audit log destination path |
+| `OSBUDDY_AUDIT_MAX_BYTES` | `1048576` | Rotate audit log once it reaches this size in bytes (`0` disables auto-rotation) |
+| `OSBUDDY_AUDIT_KEEP` | `3` | Number of rotated audit log backups (`.1` .. `.N`) to retain |
 | `OSBUDDY_REDACT_OUTPUT` | `1` | Set to `0` to disable automatic secret redaction in `security_sanitize_tool_result` |
 | `OSBUDDY_PROTECTED_PATHS` | `""` | Colon-separated list of extra file/directory paths whose writes are always `BLOCK`ed |
 | `OSBUDDY_SHOW_PREVIEW` | `1` | Set to `0` to suppress file content/diff previews before interactive `write_file`/`edit_file` prompts |

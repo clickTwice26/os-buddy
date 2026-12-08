@@ -45,6 +45,25 @@ approval_reset_session() {
 }
 
 # ---------------------------------------------------------------------
+# approval_list_always
+#   Prints sorted program/action keys currently approved for this session.
+# ---------------------------------------------------------------------
+approval_list_always() {
+  (( ${#SECURITY_ALWAYS_ALLOW[@]} > 0 )) || return 0
+  printf '%s\n' "${!SECURITY_ALWAYS_ALLOW[@]}" | sort
+}
+
+# ---------------------------------------------------------------------
+# approval_revoke_always KEY
+#   Removes a single key from the session "always allow" cache.
+# ---------------------------------------------------------------------
+approval_revoke_always() {
+  local key="${1:-}"
+  [[ -n "$key" ]] || return 1
+  unset 'SECURITY_ALWAYS_ALLOW[$key]'
+}
+
+# ---------------------------------------------------------------------
 # approval_is_interactive
 #   Returns 0 when an interactive terminal prompt can be answered by a
 #   human (stdin and stderr attached to a TTY).

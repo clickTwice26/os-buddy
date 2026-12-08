@@ -536,4 +536,38 @@ blocked_err="$(
 )"
 assert_not_contains "$blocked_err" "should_not_preview" "BLOCKed write_file suppresses preview"
 
+# ---------------------------------------------------------------------
+# 11. Audit log rotation & session always-allow inspection/revocation
+# ---------------------------------------------------------------------
+ROT_LOG="$TEST_TMP/rotate-audit.log"
+OSBUDDY_AUDIT_ENABLED=1
+OSBUDDY_AUDIT_LOG="$ROT_LOG"
+OSBUDDY_AUDIT_MAX_BYTES=120
+OSBUDDY_AUDIT_KEEP=2
+
+audit_log_event "ALLOW" "APPROVED" "ls -la" "entry one padding to exceed 120 bytes easily in this log line"
+audit_log_event "ASK" "APPROVED_USER" "mkdir /tmp/r1" "entry two padding to trigger rotation into .1"
+audit_log_event "BLOCK" "BLOCKED" "rm -rf /" "entry three padding to trigger rotation into .2"
+
+[[ -f "$ROT_LOG.1" ]] && pass "audit_rotate creates .1 backup" || fail "audit_rotate creates .1 backup"
+[[ -f "$ROT_LOG.2" ]] && pass "audit_rotate shifts to .2 backup" || fail "audit_rotate shifts to .2 backup"
+[[ ! -e "$ROT_LOG.3" ]] && pass "audit_rotate respects OSBUDDY_AUDIT_KEEP=2" || fail "audit_rotate respects OSBUDDY_AUDIT_KEEP=2"
+rot_perm="$(stat -c '%a' "$ROT_LOG.1" 2>/dev/null || stat -f '%Lp' "$ROT_LOG.1" 2>/dev/null)"
+assert_eq "600" "$rot_perm" "rotated audit backup retains 600 permissions"
+OSBUDDY_AUDIT_ENABLED=0
+unset OSBUDDY_AUDIT_MAX_BYTES OSBUDDY_AUDIT_KEEP
+
+# Session always-allow listing and selective revocation
+approval_reset_session
+SECURITY_ALLOW_PIPED_PROMPT=1 authorize_action "mkdir /tmp/s1" "dir1" <<< "a" 2>/dev/null
+SECURITY_ALLOW_PIPED_PROMPT=1 authorize_action "touch /tmp/s2" "file1" <<< "a" 2>/dev/null
+always_list="$(approval_list_always)"
+assert_contains "$always_list" "mkdir" "approval_list_always lists mkdir"
+assert_contains "$always_list" "touch" "approval_list_always lists touch"
+approval_revoke_always "mkdir"
+always_after="$(approval_list_always)"
+assert_not_contains "$always_after" "mkdir" "approval_revoke_always removes mkdir"
+assert_contains "$always_after" "touch" "approval_revoke_always keeps touch"
+approval_reset_session
+
 finish
