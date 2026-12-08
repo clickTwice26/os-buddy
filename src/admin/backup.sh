@@ -3,7 +3,7 @@
 # Works offline on Linux and macOS (POSIX/Bash compatible).
 #
 # Usage:
-#   backup.sh ACTION [ARGS...] [--yes] [--dry-run] [-h|--help]
+#   backup.sh ACTION [ARGS...] [--exclude PATTERN] [--yes] [--dry-run] [-h|--help]
 
 set -u
 set -o pipefail
@@ -20,13 +20,15 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_BACKUP_LOADED:-}" ]]; then
   : "${OSBUDDY_BACKUP_KEEP:=7}"
   : "${OSBUDDY_CRONTAB:=crontab}"
   BACKUP_CRON_MARK="# os-buddy-backup"
+  admin_is_uint "$OSBUDDY_BACKUP_KEEP" || OSBUDDY_BACKUP_KEEP=7
 
   backup_usage() {
     cat <<EOF
-Usage: backup.sh ACTION ... [--yes] [--dry-run]
+Usage: backup.sh ACTION ... [--exclude PATTERN] [--yes] [--dry-run]
 
-  create PATH                                archive PATH into the backup folder
+  create PATH [--exclude PAT]                archive PATH into the backup folder
   list                                       backups, sizes, ages and schedules
+  contents FILE                              list entries inside a backup archive
   verify [FILE]                              check checksums and archives (all by default)
   restore FILE [DEST]                        unpack into DEST (a new or empty folder)
   schedule PATH hourly|daily|weekly [HH:MM]  back up PATH with cron
@@ -34,7 +36,7 @@ Usage: backup.sh ACTION ... [--yes] [--dry-run]
 
 Backup folder: $OSBUDDY_BACKUP_DIR   (OSBUDDY_BACKUP_DIR)
 Keep per name: $OSBUDDY_BACKUP_KEEP newest   (OSBUDDY_BACKUP_KEEP)
-Exit code: 0 fine, 4 no backups yet or missing checksum, 5 damaged backup, 1 error, 2 usage error.
+Exit code: 0 fine, 4 no backups yet or missing checksum, 5 damaged/unsafe backup, 1 error, 2 usage error.
 EOF
   }
 
@@ -59,12 +61,39 @@ EOF
     "$OSBUDDY_CRONTAB" -l 2>/dev/null || true
   }
 
-  # ---- create ----
+  backup_resolve_file() {
+    local target="${1:-}"
+    [[ -n "$target" ]] || return 1
+    [[ -f "$target" ]] && { printf '%s\n' "$target"; return 0; }
+    [[ -f "$OSBUDDY_BACKUP_DIR/$target" ]] && { printf '%s\n' "$OSBUDDY_BACKUP_DIR/$target"; return 0; }
+    return 1
+  }
 
+  # Verify archive contains no path-traversal ("..") or absolute path entries.
+  backup_check_safe_paths() {
+    local file="$1" unsafe
+    unsafe="$(tar -tzf "$file" 2>/dev/null | awk '
+      /^\// || /(^|\/)\.\.($|\/)/ { print; exit }
+    ' || true)"
+    if [[ -n "$unsafe" ]]; then
+      admin_error "unsafe archive entry detected in $(basename "$file"): $unsafe"
+      return 1
+    fi
+    return 0
+  }
+
+  # ---- create ----
+  # Args: $1=src, remaining args=optional exclude patterns
   backup_create() {
-    local src="${1:-}" abs parent base name stamp file tmp rel start took kb count removed=0 old
+    local src="${1:-}" abs parent base name stamp file tmp rel start took kb count removed=0 old pat
+    local src_kb avail_kb
     local -a exclude=()
     [[ -n "$src" ]] || { admin_error "backup create needs a PATH"; return "$ADMIN_USAGE"; }
+    shift
+    for pat in "$@"; do
+      [[ -n "$pat" ]] && exclude+=(--exclude="$pat")
+    done
+
     [[ -e "$src" ]] || { admin_error "not found: $src"; return "$ADMIN_ERR"; }
     [[ -r "$src" ]] || { admin_error "cannot read: $src"; return "$ADMIN_ERR"; }
 
@@ -83,6 +112,7 @@ EOF
     viz_title "Backup: $abs"
     if [[ "${ADMIN_DRY_RUN:-0}" == 1 ]]; then
       viz_kv "Would write" "$file"
+      (( ${#exclude[@]} > 0 )) && viz_kv "Excludes" "${exclude[*]}"
       viz_badge info "dry run: nothing was changed"
       return 0
     fi
@@ -93,10 +123,22 @@ EOF
       return "$ADMIN_ERR"
     fi
 
+    # Pre-flight disk-space check on the destination filesystem.
+    src_kb="$(du -sk "$abs" 2>/dev/null | awk '{ print $1 }' || true)"
+    avail_kb="$(df -P -k "$OSBUDDY_BACKUP_DIR" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"
+    if admin_is_uint "${src_kb:-}" && admin_is_uint "${avail_kb:-}"; then
+      if (( avail_kb < 1024 )); then
+        admin_error "insufficient free space in $OSBUDDY_BACKUP_DIR ($(admin_human_kb "$avail_kb") available)"
+        return "$ADMIN_ERR"
+      elif (( src_kb > avail_kb )); then
+        admin_warn "source is $(admin_human_kb "$src_kb") while destination has $(admin_human_kb "$avail_kb") free (compression may still fit)"
+      fi
+    fi
+
     case "$(admin_abspath "$OSBUDDY_BACKUP_DIR")/" in
       "$abs"/*)
         rel="$(admin_abspath "$OSBUDDY_BACKUP_DIR")"
-        exclude=(--exclude="$base/${rel#"$abs"/}")
+        exclude+=(--exclude="$base/${rel#"$abs"/}")
         ;;
     esac
 
@@ -114,11 +156,24 @@ EOF
     kb="$(backup_kb "$file")"
     count="$(tar -tzf "$file" | grep -c . || true)"
 
+    # Exact prefix matching in awk avoids regex metacharacters (like ".") in $name.
     while IFS= read -r old; do
       [[ -n "$old" ]] || continue
       rm -f "$old" "$old.sha256" && removed=$(( removed + 1 ))
-    done < <(backup_files | grep "/$name-[0-9]\{8\}-[0-9]\{6\}\.tar\.gz$" |
-             awk -v k="$OSBUDDY_BACKUP_KEEP" '{ a[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print a[i] }' || true)
+    done < <(backup_files | awk -v prefix="${name}-" -v k="$OSBUDDY_BACKUP_KEEP" '
+      {
+        n = split($0, parts, "/")
+        base = parts[n]
+        if (index(base, prefix) == 1) {
+          rest = substr(base, length(prefix) + 1)
+          if (rest ~ /^[0-9]{8}-[0-9]{6}\.tar\.gz$/) {
+            a[++c] = $0
+          }
+        }
+      }
+      END {
+        for (i = 1; i <= c - k; i++) print a[i]
+      }' || true)
 
     viz_section "Result"
     {
@@ -130,7 +185,7 @@ EOF
     return 0
   }
 
-  # ---- list ----
+  # ---- list & contents ----
 
   backup_schedules_table() {
     local lines
@@ -190,15 +245,33 @@ EOF
     return 0
   }
 
+  backup_contents() {
+    local target="${1:-}" file entries count
+    [[ -n "$target" ]] || { admin_error "backup contents needs a FILE"; return "$ADMIN_USAGE"; }
+    file="$(backup_resolve_file "$target")" || { admin_error "no such backup: $target"; return "$ADMIN_ERR"; }
+
+    viz_title "Contents of $(basename "$file")"
+    if ! entries="$(tar -tzf "$file" 2>/dev/null)"; then
+      admin_error "cannot read archive: $(basename "$file")"
+      return "$ADMIN_CRIT"
+    fi
+    count="$(printf '%s\n' "$entries" | grep -c . || true)"
+    viz_kv "Archive" "$file"
+    viz_kv "Size" "$(admin_human_kb "$(backup_kb "$file")")"
+    viz_kv "Entries" "$count"
+    viz_section "Files"
+    printf '%s\n' "$entries" | sed 's/^/  /'
+    return 0
+  }
+
   # ---- verify ----
 
   backup_verify() {
     local target="${1:-}" f saved real sum arch status="$ADMIN_OK"
     local -a files=()
     if [[ -n "$target" ]]; then
-      [[ -f "$target" ]] || target="$OSBUDDY_BACKUP_DIR/$target"
-      [[ -f "$target" ]] || { admin_error "no such backup: $1"; return "$ADMIN_ERR"; }
-      files=("$target")
+      f="$(backup_resolve_file "$target")" || { admin_error "no such backup: $target"; return "$ADMIN_ERR"; }
+      files=("$f")
     else
       while IFS= read -r f; do
         [[ -n "$f" ]] && files+=("$f")
@@ -247,10 +320,9 @@ EOF
   # ---- restore ----
   # Args: $1=file, $2=dest (optional), $3=approved (0|1, optional)
   backup_restore() {
-    local file="${1:-}" dest="${2:-}" approved="${3:-${ADMIN_YES:-0}}"
-    [[ -n "$file" ]] || { admin_error "backup restore needs a FILE (see: backup.sh list)"; return "$ADMIN_USAGE"; }
-    [[ -f "$file" ]] || file="$OSBUDDY_BACKUP_DIR/$file"
-    [[ -f "$file" ]] || { admin_error "no such backup: $1"; return "$ADMIN_ERR"; }
+    local target="${1:-}" dest="${2:-}" approved="${3:-${ADMIN_YES:-0}}" file
+    [[ -n "$target" ]] || { admin_error "backup restore needs a FILE (see: backup.sh list)"; return "$ADMIN_USAGE"; }
+    file="$(backup_resolve_file "$target")" || { admin_error "no such backup: $target"; return "$ADMIN_ERR"; }
     [[ -n "$dest" ]] || dest="./restore-$(date '+%Y%m%d-%H%M%S')"
 
     if [[ -e "$dest" && ! -d "$dest" ]]; then
@@ -264,6 +336,8 @@ EOF
 
     viz_title "Restore $(basename "$file")"
     backup_verify "$file" >/dev/null || { admin_error "the backup is damaged; restore stopped"; return "$ADMIN_CRIT"; }
+    backup_check_safe_paths "$file" || { admin_error "unsafe paths in archive; restore stopped"; return "$ADMIN_CRIT"; }
+
     viz_kv "Into" "$dest"
     if [[ "${ADMIN_DRY_RUN:-0}" != 1 ]]; then
       mkdir -p "$dest" || { admin_error "cannot create $dest"; return "$ADMIN_ERR"; }
@@ -349,16 +423,37 @@ EOF
   }
 
   admin_cmd_backup() {
-    local approved="${ADMIN_YES:-0}"
-    case "${1:-}" in
-      create)       backup_create "${2:-}" ;;
+    local approved="${ADMIN_YES:-0}" i=0 arg
+    local -a pos=() excludes=() args=("$@")
+
+    while (( i < ${#args[@]} )); do
+      arg="${args[i]}"
+      case "$arg" in
+        --exclude)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--exclude requires a pattern"; return "$ADMIN_USAGE"; }
+          excludes+=("${args[i]}")
+          ;;
+        --exclude=*)
+          excludes+=("${arg#--exclude=}")
+          ;;
+        *)
+          pos+=("$arg")
+          ;;
+      esac
+      i=$(( i + 1 ))
+    done
+
+    case "${pos[0]:-}" in
+      create)       backup_create "${pos[1]:-}" ${excludes[@]+"${excludes[@]}"} ;;
       list|"")      backup_list ;;
-      verify)       backup_verify "${2:-}" ;;
-      restore)      backup_restore "${2:-}" "${3:-}" "$approved" ;;
-      schedule)     backup_schedule "${2:-}" "${3:-}" "${4:-}" "$approved" ;;
-      unschedule)   backup_unschedule "${2:-}" "$approved" ;;
+      contents)     backup_contents "${pos[1]:-}" ;;
+      verify)       backup_verify "${pos[1]:-}" ;;
+      restore)      backup_restore "${pos[1]:-}" "${pos[2]:-}" "$approved" ;;
+      schedule)     backup_schedule "${pos[1]:-}" "${pos[2]:-}" "${pos[3]:-}" "$approved" ;;
+      unschedule)   backup_unschedule "${pos[1]:-}" "$approved" ;;
       -h|--help)    backup_usage ;;
-      *)            admin_error "unknown backup action: $1"; backup_usage >&2; return "$ADMIN_USAGE" ;;
+      *)            admin_error "unknown backup action: ${pos[0]}"; backup_usage >&2; return "$ADMIN_USAGE" ;;
     esac
   }
 fi
