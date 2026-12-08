@@ -434,4 +434,49 @@ rc=0
 security_self_check --json >/dev/null 2>&1 || rc=$?
 assert_eq 1 "$rc" "security_self_check fails when audit log is a symlink"
 
+# ---------------------------------------------------------------------
+# 9. Symlink escape protection & custom OSBUDDY_PROTECTED_PATHS
+# ---------------------------------------------------------------------
+OSBUDDY_AUDIT_LOG="$AUDIT_FILE"
+
+# Symlink pointing to critical system file (/etc/passwd) -> BLOCK write_file
+SYM_PASSWD="$TEST_TMP/innocent.txt"
+ln -s /etc/passwd "$SYM_PASSWD"
+assert_eq BLOCK "$(check_safety "write_file: $SYM_PASSWD")" "symlink to /etc/passwd is BLOCKED on write_file"
+jq -n --arg p "$SYM_PASSWD" '{path: $p, content: "pwned"}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch write_file "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 2 "$rc" "gate blocks write_file through symlink to /etc/passwd"
+
+# Symlinked directory pointing to /etc -> BLOCK write_file inside it
+SYM_ETC_DIR="$TEST_TMP/etc_alias"
+ln -s /etc "$SYM_ETC_DIR"
+assert_eq BLOCK "$(check_safety "edit_file: $SYM_ETC_DIR/shadow")" "symlinked directory to /etc is BLOCKED on edit_file"
+
+# Symlink pointing to sensitive .ssh key -> ASK (denied non-interactively)
+SYM_SSH_KEY="$TEST_TMP/public_notes.txt"
+ln -s "$TEST_TMP/scan_dir/.ssh/id_rsa" "$SYM_SSH_KEY"
+assert_eq ASK "$(check_safety "read_file: $SYM_SSH_KEY")" "symlink to .ssh/id_rsa escalates read_file to ASK"
+jq -n --arg p "$SYM_SSH_KEY" '{path: $p}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch read_file "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate denies read_file through symlink to .ssh/id_rsa"
+assert_not_contains "$(cat "$GATE_OUT")" "SSH_KEY_MATERIAL" "symlinked read_file does not leak key material"
+
+# Symlinked cwd pointing to .ssh -> escalates run_command to ASK
+SYM_SSH_DIR="$TEST_TMP/work_alias"
+ln -s "$TEST_TMP/scan_dir/.ssh" "$SYM_SSH_DIR"
+jq -n --arg c "$SYM_SSH_DIR" '{command: "cat id_rsa", cwd: $c}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch run_command "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate escalates symlinked sensitive cwd to ASK"
+
+# Custom OSBUDDY_PROTECTED_PATHS blocks writes into configured directories
+PROT_DIR="$TEST_TMP/prod_config"
+mkdir -p "$PROT_DIR"
+OSBUDDY_PROTECTED_PATHS="$PROT_DIR:/opt/locked"
+assert_eq BLOCK "$(check_safety "write_file: $PROT_DIR/app.conf")" "OSBUDDY_PROTECTED_PATHS blocks writes inside protected dir"
+assert_eq ASK "$(check_safety "write_file: $TEST_TMP/normal.conf")" "OSBUDDY_PROTECTED_PATHS leaves other paths as ASK"
+unset OSBUDDY_PROTECTED_PATHS
+
 finish

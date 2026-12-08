@@ -31,7 +31,8 @@ Every shell command or structured tool action (`run_command: ...`, `write_file: 
 ## Bypass & Leakage Defenses
 
 - **Obfuscation normalization (`_policy_deobfuscate`)**: Evaluates `BLOCK` rules against both raw commands and deobfuscated forms (stripping `''`/`""` and backslash-escaped letters like `r\m -rf /`).
-- **Path-traversal normalization (`_policy_normalize_path`, `_policy_normalize_command_paths`)**: Resolves `/../`, `/./`, and `//` in both structured file actions (`write_file: /tmp/../etc/passwd`) and shell command tokens (`echo x > /tmp/../etc/passwd`).
+- **Path-traversal & symlink resolution (`_policy_normalize_path`, `_policy_normalize_command_paths`, `_policy_resolve_real_path`)**: Resolves `/../`, `/./`, `//`, and filesystem symlinks on file targets (`write_file`, `edit_file`, `read_file`, `list_dir`, `search_text`), `run_command.cwd`, and shell command tokens so symlinks pointing to `/etc/passwd` or `~/.ssh` cannot bypass `BLOCK`/`ASK` rules.
+- **Custom protected paths (`OSBUDDY_PROTECTED_PATHS`)**: Colon-separated directory/file paths whose modification via `write_file`/`edit_file` is always `BLOCK`ed.
 - **Restricted "always allow" (`POLICY_NEVER_ALWAYS`)**: Session-wide `[a]` approval is blocked for chains/redirects, file writes/edits, privilege escalators (`sudo`, `doas`), destructive tools (`rm`, `dd`, `mkfs`), wrappers (`env`, `command`, `xargs`, `timeout`), interpreters (`python*`, `perl`, `ruby`, `node`, `awk`, `sed`), and network tools (`curl`, `wget`, `ssh`).
 - **Audit log integrity**: `audit_sanitize` flattens newlines/tabs to block log injection, `redact_secrets` scrubs API keys/tokens/PEM blocks, and `_audit_prepare_file` enforces `0700`/`0600` permissions while refusing symlinks.
 - **Tool middleware protections (`gate.sh`)**: Gates `list_dir` and `search_text` against sensitive paths, escalates `run_command` to `ASK` when `cwd` points into a sensitive directory, and scrubs secrets from `stdout`, `stderr`, `content`, `report`, `matches`, and `entries` in tool output JSON.
@@ -69,6 +70,7 @@ Exit codes returned by `authorize_action`:
 | `OSBUDDY_AUDIT_ENABLED` | `1` | Set to `0` to disable security audit logging |
 | `OSBUDDY_AUDIT_LOG` | `${XDG_STATE_HOME:-$HOME/.local/state}/os-buddy/security-audit.log` | Audit log destination path |
 | `OSBUDDY_REDACT_OUTPUT` | `1` | Set to `0` to disable automatic secret redaction in `security_sanitize_tool_result` |
+| `OSBUDDY_PROTECTED_PATHS` | `""` | Colon-separated list of extra file/directory paths whose writes are always `BLOCK`ed |
 
 ## Verification
 

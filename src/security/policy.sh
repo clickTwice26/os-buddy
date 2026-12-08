@@ -236,6 +236,58 @@ _policy_normalize_path() {
 }
 
 # ---------------------------------------------------------------------
+# _policy_resolve_real_path PATH
+#   Portable symlink & directory resolver (no GNU readlink -f needed).
+#   Follows symlink hops (up to 10) and resolves existing parent
+#   directories via cd -P / pwd -P, falling back to
+#   _policy_normalize_path when paths do not yet exist.
+# ---------------------------------------------------------------------
+_policy_resolve_real_path() {
+  local p="${1:-}"
+  local hops=0 dir base dir_real link_target
+
+  [[ -n "$p" ]] || return 1
+  if [[ "$p" == "~" ]]; then
+    p="$HOME"
+  elif [[ "$p" == "~/"* ]]; then
+    p="$HOME/${p#~/}"
+  fi
+
+  while (( hops < 10 )); do
+    if [[ -L "$p" ]]; then
+      link_target="$(readlink "$p" 2>/dev/null || true)"
+      [[ -n "$link_target" ]] || break
+      if [[ "$link_target" == /* ]]; then
+        p="$link_target"
+      else
+        p="$(dirname "$p")/$link_target"
+      fi
+      hops=$(( hops + 1 ))
+      continue
+    fi
+    if [[ -d "$p" ]]; then
+      dir_real="$(cd -P "$p" 2>/dev/null && pwd -P)" || break
+      printf '%s' "$dir_real"
+      return 0
+    fi
+    dir="$(dirname "$p")"
+    base="$(basename "$p")"
+    if [[ -d "$dir" ]]; then
+      dir_real="$(cd -P "$dir" 2>/dev/null && pwd -P)" || break
+      if [[ "$dir_real" == "/" ]]; then
+        printf '/%s' "$base"
+      else
+        printf '%s/%s' "$dir_real" "$base"
+      fi
+      return 0
+    fi
+    break
+  done
+
+  _policy_normalize_path "$p"
+}
+
+# ---------------------------------------------------------------------
 # _policy_unwrap_action INPUT
 #   Unwraps structured tool prefixes used by src/tools/ (e.g.
 #   "run_command: ls -la" -> "ls -la"). Leaves other inputs unchanged.
@@ -262,28 +314,52 @@ policy_in_list() {
 
 # ---------------------------------------------------------------------
 # policy_is_sensitive TEXT
-#   Returns 0 if TEXT references sensitive credentials or private files.
+#   Returns 0 if TEXT references sensitive credentials or private files
+#   (including via path traversal or symlinks).
 # ---------------------------------------------------------------------
 policy_is_sensitive() {
   local raw="$1"
-  local norm
+  local norm real
   [[ "$raw" =~ $POLICY_SENSITIVE_RE ]] && return 0
   if [[ "$raw" == */../* || "$raw" == */./* || "$raw" == *//* ]]; then
     norm="$(_policy_normalize_path "$raw")"
     [[ "$norm" =~ $POLICY_SENSITIVE_RE ]] && return 0
+  fi
+  if [[ -e "$raw" || -L "$raw" ]]; then
+    real="$(_policy_resolve_real_path "$raw")"
+    [[ "$real" =~ $POLICY_SENSITIVE_RE ]] && return 0
   fi
   return 1
 }
 
 # ---------------------------------------------------------------------
 # policy_is_critical_path PATH
-#   Returns 0 if PATH (after resolving '.' and '..') points to a
-#   critical system file or directory.
+#   Returns 0 if PATH (after traversal normalization, symlink resolution,
+#   and checking OSBUDDY_PROTECTED_PATHS) points to a critical system
+#   or protected location.
 # ---------------------------------------------------------------------
 policy_is_critical_path() {
-  local norm
-  norm="$(_policy_normalize_path "$1")"
-  [[ "$norm" =~ $POLICY_CRITICAL_PATHS_RE ]]
+  local raw="$1"
+  local norm real prot prot_norm prot_real
+  local -a extra_paths
+
+  norm="$(_policy_normalize_path "$raw")"
+  real="$(_policy_resolve_real_path "$raw")"
+  [[ "$norm" =~ $POLICY_CRITICAL_PATHS_RE || "$real" =~ $POLICY_CRITICAL_PATHS_RE ]] && return 0
+
+  if [[ -n "${OSBUDDY_PROTECTED_PATHS:-}" ]]; then
+    IFS=':' read -r -a extra_paths <<< "$OSBUDDY_PROTECTED_PATHS"
+    for prot in "${extra_paths[@]}"; do
+      [[ -n "$prot" ]] || continue
+      prot_norm="$(_policy_normalize_path "$prot")"
+      prot_real="$(_policy_resolve_real_path "$prot")"
+      if [[ "$norm" == "$prot_norm" || "$norm" == "$prot_norm/"* || \
+            "$real" == "$prot_real" || "$real" == "$prot_real/"* ]]; then
+        return 0
+      fi
+    done
+  fi
+  return 1
 }
 
 # ---------------------------------------------------------------------
