@@ -130,9 +130,20 @@ security_gate_tool() {
       fi
       action="${name}: $target"
       ;;
-    ask_user|system_report)
+    ask_user)
       audit_log_event "ALLOW" "APPROVED" "$name" "$reason"
       return 0
+      ;;
+    system_report)
+      local rep_name rep_arg
+      rep_name="$(_gate_json_field "$args" report)"
+      rep_arg="$(_gate_json_field "$args" arg)"
+      if [[ -n "$rep_arg" ]] && policy_is_sensitive "$rep_arg"; then
+        action="system_report ($rep_name): $rep_arg"
+      else
+        audit_log_event "ALLOW" "APPROVED" "$name${rep_name:+:$rep_name}" "$reason"
+        return 0
+      fi
       ;;
     *)
       audit_log_event "UNKNOWN" "DENIED_UNKNOWN_TOOL" "$name" "$reason"
@@ -209,4 +220,87 @@ security_run_tool() {
   "$dispatch_fn" "$name" "$args" "$out" 1 || rc=$?
   security_sanitize_tool_result "$out" || true
   return "$rc"
+}
+
+# ---------------------------------------------------------------------
+# security_self_check [--json]
+#   Verifies loaded security modules, core dependencies, policy
+#   verdict sanity (ALLOW/ASK/BLOCK), and audit log hygiene.
+#   Returns 0 if all checks pass, 1 otherwise.
+# ---------------------------------------------------------------------
+security_self_check() {
+  local mode="${1:-text}"
+  local ok=true jq_ok=false audit_ok=true
+  local fn cmd log_file
+  local -a failures=()
+
+  for fn in check_safety authorize_action audit_log_event redact_secrets security_run_tool; do
+    if ! declare -F "$fn" >/dev/null 2>&1; then
+      failures+=("missing function: $fn")
+      ok=false
+    fi
+  done
+
+  for cmd in awk sed date; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      failures+=("missing dependency: $cmd")
+      ok=false
+    fi
+  done
+
+  if command -v jq >/dev/null 2>&1; then
+    jq_ok=true
+  fi
+
+  if [[ "$(check_safety "ls -la")" != "ALLOW" ]]; then
+    failures+=("policy sanity failed: ls -la")
+    ok=false
+  fi
+  if [[ "$(check_safety "rm file.txt")" != "ASK" ]]; then
+    failures+=("policy sanity failed: rm file.txt")
+    ok=false
+  fi
+  if [[ "$(check_safety "rm -rf /")" != "BLOCK" ]]; then
+    failures+=("policy sanity failed: rm -rf /")
+    ok=false
+  fi
+
+  log_file="$(_audit_log_path)"
+  if [[ -L "$log_file" ]]; then
+    failures+=("audit log path is a symlink: $log_file")
+    audit_ok=false
+    ok=false
+  fi
+
+  if [[ "$mode" == "--json" ]]; then
+    if [[ "$jq_ok" == true ]]; then
+      local errors_json="[]"
+      if (( ${#failures[@]} > 0 )); then
+        errors_json="$(printf '%s\n' "${failures[@]}" | jq -R . | jq -s .)"
+      fi
+      jq -n \
+        --argjson ok "$ok" \
+        --argjson jq_available "$jq_ok" \
+        --argjson audit_ok "$audit_ok" \
+        --argjson audit_enabled "$( [[ "${OSBUDDY_AUDIT_ENABLED:-1}" == 1 ]] && echo true || echo false )" \
+        --argjson errors "$errors_json" \
+        '{
+          ok: $ok,
+          jq_available: $jq_available,
+          audit_ok: $audit_ok,
+          audit_enabled: $audit_enabled,
+          errors: $errors
+        }'
+    else
+      printf '{"ok":%s,"jq_available":false,"audit_ok":%s}\n' "$ok" "$audit_ok"
+    fi
+  else
+    if [[ "$ok" == true ]]; then
+      printf 'security_self_check: OK (jq=%s, audit_ok=%s)\n' "$jq_ok" "$audit_ok"
+    else
+      printf 'security_self_check: FAILED (%s)\n' "${failures[*]}" >&2
+    fi
+  fi
+
+  [[ "$ok" == true ]]
 }

@@ -70,8 +70,8 @@ POLICY_JOIN_RE='^(.*)([[:space:]]|^)(2>&1|1>&2)([[:space:]].*|$)'
 # Evaluated against both the raw command and a deobfuscated form.
 # ---------------------------------------------------------------------
 POLICY_BLOCK_RES=(
-  # 1. rm targeting /, /*, ~, ~/, $HOME, or top-level system directories
-  '(^|[;&|[:space:]])(/[^[:space:]]*/)?rm[[:space:]]+([^;&|]*[[:space:]])?(/|/\*|~|~/|\$HOME|\$\{HOME\}|/(etc|usr|bin|sbin|boot|lib|lib64|var|dev|proc|sys|root|home|opt|srv|run)/?)([[:space:]]|[;&|]|$)'
+  # 1. rm targeting /, /*, ~, ~/, ~/*, $HOME, $HOME/*, or top-level system directories
+  '(^|[;&|[:space:]])(/[^[:space:]]*/)?rm[[:space:]]+([^;&|]*[[:space:]])?(/\*?|~(/\*?)?|(\$HOME|\$\{HOME\})(/\*?)?|/(etc|usr|bin|sbin|boot|lib|lib64|var|dev|proc|sys|root|home|opt|srv|run)(/\*?)?)([[:space:]]|[;&|]|$)'
   # 2. Filesystem formatting / block wiping
   '(^|[^[:alnum:]_/])(/[^[:space:]]*/)?(mkfs(\.[[:alnum:]_]+)?|mke2fs|mkswap|wipefs|blkdiscard)([[:space:]]|[;&|]|$)'
   # 3. dd writing directly to raw block or kernel/memory devices

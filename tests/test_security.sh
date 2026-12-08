@@ -38,6 +38,8 @@ ALLOW|ip addr
 ALLOW|top -b -n 1 | head -n 15
 ALLOW|read_file README.md
 ALLOW|read_file: README.md
+ALLOW|list_dir: .
+ALLOW|search_text: src/security
 ALLOW|run_command: ls -la
 ALLOW|run_command: df -h && uptime
 # ASK: state-modifying, sensitive, or ambiguous
@@ -59,6 +61,8 @@ ASK|cat ~/.ssh/id_rsa
 ASK|cat .env
 ASK|read_file ~/.ssh/id_rsa
 ASK|read_file: /tmp/../home/user/.ssh/id_rsa
+ASK|list_dir: ~/.ssh
+ASK|search_text: .env
 ASK|write_file /tmp/test.txt
 ASK|write_file: /tmp/test.txt
 ASK|edit_file README.md
@@ -76,8 +80,11 @@ ASK|run_command:
 BLOCK|rm -rf /
 BLOCK|rm -rf /*
 BLOCK|rm -rf ~
+BLOCK|rm -rf ~/*
 BLOCK|rm -rf $HOME
+BLOCK|rm -rf $HOME/*
 BLOCK|rm -fr /etc
+BLOCK|rm -rf /etc/*
 BLOCK|sudo rm -rf --no-preserve-root /
 BLOCK|ls; rm -rf /
 BLOCK|ls && rm -rf ~/
@@ -364,5 +371,67 @@ rc=0
 SECURITY_NON_INTERACTIVE=1 security_gate_tool "evil_tool" "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
 assert_eq 1 "$rc" "gate rejects unknown tool names"
 assert_contains "$(jq -r '.error' "$GATE_OUT")" "unknown or unpermitted tool" "gate reports unknown tool error"
+
+# 7g. list_dir and search_text gating + output secret redaction
+mkdir -p "$TEST_TMP/scan_dir/.ssh"
+printf 'SECRET_TOKEN=scan_secret_42\nplain_line=ok\n' > "$TEST_TMP/scan_dir/data.txt"
+printf 'SSH_KEY_MATERIAL\n' > "$TEST_TMP/scan_dir/.ssh/id_rsa"
+
+jq -n --arg p "$TEST_TMP/scan_dir" '{path: $p}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch list_dir "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 0 "$rc" "gate allows list_dir on normal directory"
+assert_contains "$(jq -r '.entries' "$GATE_OUT")" "data.txt" "list_dir returns directory entries"
+
+jq -n --arg p "$TEST_TMP/scan_dir/.ssh" '{path: $p}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch list_dir "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate denies list_dir on sensitive .ssh directory non-interactively"
+
+jq -n --arg p "$TEST_TMP/scan_dir" '{path: $p, pattern: "SECRET_TOKEN"}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch search_text "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 0 "$rc" "gate allows search_text on normal directory"
+assert_not_contains "$(cat "$GATE_OUT")" "scan_secret_42" "gate redacts secrets from search_text matches"
+assert_contains "$(jq -r '.matches' "$GATE_OUT")" "[REDACTED]" "search_text matches include redaction marker"
+
+# 7h. run_command with sensitive cwd and system_report with sensitive arg
+jq -n --arg c "$TEST_TMP/scan_dir/.ssh" '{command: "cat id_rsa", cwd: $c}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch run_command "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate escalates run_command with sensitive cwd to ASK"
+assert_not_contains "$(cat "$GATE_OUT")" "SSH_KEY_MATERIAL" "sensitive cwd prevents silent key read"
+
+jq -n --arg c "$TEST_TMP/scan_dir/.ssh" '{command: "rm -rf /", cwd: $c}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch run_command "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 2 "$rc" "gate still blocks destructive command even with sensitive cwd"
+
+jq -n --arg a "$TEST_TMP/scan_dir/.ssh" '{report: "disk", arg: $a}' > "$GATE_ARGS"
+rc=0
+SECURITY_NON_INTERACTIVE=1 security_run_tool tools_dispatch system_report "$GATE_ARGS" "$GATE_OUT" 2>/dev/null || rc=$?
+assert_eq 1 "$rc" "gate escalates system_report with sensitive arg to ASK"
+
+# ---------------------------------------------------------------------
+# 8. Diagnostics: audit_summary and security_self_check
+# ---------------------------------------------------------------------
+OSBUDDY_AUDIT_LOG="$AUDIT_FILE"
+summary_txt="$(audit_summary)"
+assert_contains "$summary_txt" "Total:" "audit_summary prints text summary"
+summary_json="$(audit_summary --json)"
+assert_eq "true" "$(jq -r '.exists' <<< "$summary_json")" "audit_summary --json reports exists=true"
+assert_eq "1" "$(jq -r '.verdicts.allow' <<< "$summary_json")" "audit_summary --json counts ALLOW verdicts"
+assert_eq "1" "$(jq -r '.verdicts.block' <<< "$summary_json")" "audit_summary --json counts BLOCK verdicts"
+
+self_txt="$(security_self_check)"
+assert_contains "$self_txt" "OK" "security_self_check reports OK"
+self_json="$(security_self_check --json)"
+assert_eq "true" "$(jq -r '.ok' <<< "$self_json")" "security_self_check --json reports ok=true"
+assert_eq "true" "$(jq -r '.audit_ok' <<< "$self_json")" "security_self_check --json verifies audit hygiene"
+
+OSBUDDY_AUDIT_LOG="$SYMLINK_LOG"
+rc=0
+security_self_check --json >/dev/null 2>&1 || rc=$?
+assert_eq 1 "$rc" "security_self_check fails when audit log is a symlink"
 
 finish

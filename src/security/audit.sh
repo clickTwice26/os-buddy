@@ -127,3 +127,65 @@ audit_read_recent() {
   [[ -f "$log_file" && ! -L "$log_file" ]] || return 1
   tail -n "$count" "$log_file"
 }
+
+# ---------------------------------------------------------------------
+# audit_summary [--json]
+#   Summarizes event counts by verdict and decision from the audit log.
+# ---------------------------------------------------------------------
+audit_summary() {
+  local mode="${1:-text}"
+  local log_file exists=false
+  local total=0 v_allow=0 v_ask=0 v_block=0 d_approved=0 d_denied=0 d_blocked=0
+  local counts
+
+  log_file="$(_audit_log_path)"
+  if [[ -f "$log_file" && ! -L "$log_file" ]]; then
+    exists=true
+    counts="$(awk -F'\t' '
+      {
+        total++
+        for (i = 1; i <= NF; i++) {
+          if ($i == "verdict=ALLOW") allow++
+          else if ($i == "verdict=ASK") ask++
+          else if ($i == "verdict=BLOCK") block++
+          else if ($i ~ /^decision=APPROVED/) approved++
+          else if ($i ~ /^decision=DENIED/) denied++
+          else if ($i == "decision=BLOCKED") blocked++
+        }
+      }
+      END {
+        printf "%d %d %d %d %d %d %d\n", total+0, allow+0, ask+0, block+0, approved+0, denied+0, blocked+0
+      }
+    ' "$log_file")"
+    read -r total v_allow v_ask v_block d_approved d_denied d_blocked <<< "$counts"
+  fi
+
+  if [[ "$mode" == "--json" ]]; then
+    if command -v jq >/dev/null 2>&1; then
+      jq -n \
+        --arg log_file "$log_file" \
+        --argjson exists "$exists" \
+        --argjson total "$total" \
+        --argjson allow "$v_allow" \
+        --argjson ask "$v_ask" \
+        --argjson block "$v_block" \
+        --argjson approved "$d_approved" \
+        --argjson denied "$d_denied" \
+        --argjson blocked "$d_blocked" \
+        '{
+          log_file: $log_file,
+          exists: $exists,
+          total: $total,
+          verdicts: {allow: $allow, ask: $ask, block: $block},
+          decisions: {approved: $approved, denied: $denied, blocked: $blocked}
+        }'
+    else
+      printf '{"log_file":"%s","exists":%s,"total":%d,"verdicts":{"allow":%d,"ask":%d,"block":%d},"decisions":{"approved":%d,"denied":%d,"blocked":%d}}\n' \
+        "$log_file" "$exists" "$total" "$v_allow" "$v_ask" "$v_block" "$d_approved" "$d_denied" "$d_blocked"
+    fi
+  else
+    printf 'Audit log: %s (exists: %s)\n' "$log_file" "$exists"
+    printf 'Total: %d | Verdicts: ALLOW=%d ASK=%d BLOCK=%d | Decisions: approved=%d denied=%d blocked=%d\n' \
+      "$total" "$v_allow" "$v_ask" "$v_block" "$d_approved" "$d_denied" "$d_blocked"
+  fi
+}

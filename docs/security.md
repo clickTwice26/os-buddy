@@ -6,10 +6,10 @@ OS-Buddy places a deterministic, fail-closed Bash security layer between the AI 
 
 | Module | Responsibility |
 |---|---|
-| `src/security/gate.sh` | Unified middleware (`security_run_tool`, `security_gate_tool`, `security_sanitize_tool_result`) loading the full security stack |
+| `src/security/gate.sh` | Unified middleware (`security_run_tool`, `security_gate_tool`, `security_sanitize_tool_result`, `security_self_check`) loading the full security stack |
 | `src/security/policy.sh` | Command/action classifier (`check_safety`) returning `ALLOW`, `ASK`, or `BLOCK` |
 | `src/security/approval.sh` | Interactive `[y/N]` user prompt, session allowlist, and `authorize_action` execution gate |
-| `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`) with symlink & log-injection protection |
+| `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`, `audit_summary`) with symlink & log-injection protection |
 | `src/security/redact.sh` | Secret scrubber (`redact_secrets`, `redact_file`) for keys, tokens, and PEM blocks |
 
 ## Three-Tier Verdict Model (`check_safety`)
