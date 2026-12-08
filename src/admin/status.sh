@@ -3,7 +3,7 @@
 # Works offline on Linux and macOS (POSIX/Bash compatible).
 #
 # Usage:
-#   status.sh [-h|--help]
+#   status.sh [--brief] [-h|--help]
 
 set -u
 set -o pipefail
@@ -23,52 +23,74 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_STATUS_LOADED:-}" ]]; then
   # shellcheck source=src/admin/backup.sh
   source "$_STATUS_DIR/backup.sh"
 
+  : "${OSBUDDY_BACKUP_MAX_AGE_DAYS:=7}"
+  admin_is_uint "$OSBUDDY_BACKUP_MAX_AGE_DAYS" || OSBUDDY_BACKUP_MAX_AGE_DAYS=7
+
   status_usage() {
     cat <<'EOF'
-Usage: status.sh
+Usage: status.sh [--brief]
 
 One screen with system health, top processes, users and backups,
 then one overall verdict. For details use: health.sh, disk.sh, proc.sh, users.sh, backup.sh.
+
+  -b, --brief   print a single-line status summary instead of the full dashboard
 
 Exit code: 0 all fine, 4 warning, 5 critical, 2 usage error.
 EOF
   }
 
   admin_cmd_status() {
-    case "${1:-}" in
-      -h|--help) status_usage; return 0 ;;
-      "")        ;;
-      *)         admin_error "unknown argument: $1"; status_usage >&2; return "$ADMIN_USAGE" ;;
-    esac
+    local brief=0 arg
+    for arg in "$@"; do
+      case "$arg" in
+        -h|--help)  status_usage; return 0 ;;
+        -b|--brief) brief=1 ;;
+        *)          admin_error "unknown argument: $arg"; status_usage >&2; return "$ADMIN_USAGE" ;;
+      esac
+    done
 
-    local status="$ADMIN_OK" rc list zombies people logged admins f m newest=0 count=0 now schedules
+    local status="$ADMIN_OK" rc=0 list total_procs zombies top_mem top_mem_name top_mem_rss
+    local people logged admins f m newest=0 count=0 now schedules max_age_sec
+    local mount dev size used free pct ipct level disk_warns=0 disk_crits=0 disk_total=0
+    local health_rc=0 badge="ok" h_label="OK"
+
     now="$(date +%s)"
+    max_age_sec=$(( OSBUDDY_BACKUP_MAX_AGE_DAYS * 86400 ))
 
-    viz_title "System status"
-    viz_kv "OS" "$(health_os), $(uname -m)"
-    viz_kv "Uptime" "$(health_format_uptime "$(health_uptime_seconds)")"
-
-    # 1. Health summary
     health_collect
-    viz_section "Health"
-    health_table
+    health_status_only || health_rc=$?
+    status="$(admin_worse "$status" "$health_rc")"
 
-    # 2. Top 5 processes by CPU
+    # Check all disk & inode levels so status verdict matches disk.sh.
+    while IFS=$'\t' read -r mount dev size used free pct; do
+      [[ -n "$mount" ]] || continue
+      disk_total=$(( disk_total + 1 ))
+      level="$(viz_level "$pct")"
+      case "$level" in
+        crit) disk_crits=$(( disk_crits + 1 )); status="$(admin_worse "$status" "$ADMIN_CRIT")" ;;
+        warn) disk_warns=$(( disk_warns + 1 )); status="$(admin_worse "$status" "$ADMIN_WARN")" ;;
+      esac
+    done < <(disk_list)
+
+    while IFS=$'\t' read -r mount dev ipct; do
+      [[ -n "$mount" && -n "$ipct" ]] || continue
+      level="$(viz_level "$ipct")"
+      case "$level" in
+        crit) disk_crits=$(( disk_crits + 1 )); status="$(admin_worse "$status" "$ADMIN_CRIT")" ;;
+        warn) disk_warns=$(( disk_warns + 1 )); status="$(admin_worse "$status" "$ADMIN_WARN")" ;;
+      esac
+    done < <(disk_inode_list)
+
     list="$(proc_list)"
+    total_procs="$(printf '%s\n' "$list" | grep -c . || true)"
     zombies="$(printf '%s\n' "$list" | awk -F'\t' '$7 ~ /^Z/' | grep -c . || true)"
-    viz_section "Top 5 processes by CPU"
-    printf '%s\n' "$list" | sort -t $'\t' -k3,3 -rn | head -n 5 | proc_table
+    (( zombies > 0 )) && status="$(admin_worse "$status" "$ADMIN_WARN")"
 
-    # 3. Users summary
     people="$(users_people | grep -c . || true)"
     logged="$(who 2>/dev/null | awk '{ print $1 }' | sort -u | grep -c . || true)"
     admins="$(users_admins | tr '\n' ' ')"
-    viz_section "Users"
-    viz_kv "People accounts" "$people (including root)"
-    viz_kv "Logged in now" "$logged"
-    viz_kv "Administrators" "${admins:-none}"
+    admins="${admins% }"
 
-    # 4. Backups summary
     while IFS= read -r f; do
       [[ -n "$f" ]] || continue
       count=$(( count + 1 ))
@@ -76,6 +98,54 @@ EOF
       (( m > newest )) && newest=$m
     done < <(backup_files)
     schedules="$(backup_crontab_read | grep -cF "$BACKUP_CRON_MARK" || true)"
+
+    if (( count == 0 )) || (( max_age_sec > 0 && now - newest > max_age_sec )); then
+      status="$(admin_worse "$status" "$ADMIN_WARN")"
+    fi
+
+    if (( brief == 1 )); then
+      case "$health_rc" in
+        "$ADMIN_OK")   h_label="OK" ;;
+        "$ADMIN_WARN") h_label="WARN" ;;
+        *)             h_label="CRIT" ;;
+      esac
+      case "$status" in
+        "$ADMIN_OK")   badge="ok" ;;
+        "$ADMIN_WARN") badge="warn" ;;
+        *)             badge="crit" ;;
+      esac
+      viz_badge "$badge" "health=$h_label | disks=${disk_total} (${disk_warns}w/${disk_crits}c) | procs=${total_procs} (${zombies}z) | users=${people} (${logged} online) | backups=${count}"
+      return "$status"
+    fi
+
+    viz_title "System status"
+    viz_kv "OS" "$(health_os), $(uname -m)"
+    viz_kv "Uptime" "$(health_format_uptime "$(health_uptime_seconds)")"
+
+    # 1. Health summary
+    viz_section "Health"
+    health_table
+
+    # 2. Disk summary
+    viz_section "Disks"
+    viz_kv "Monitored" "$disk_total filesystem(s) ($disk_warns warning, $disk_crits critical)"
+
+    # 3. Top 5 processes by CPU + top memory consumer
+    viz_section "Top 5 processes by CPU"
+    printf '%s\n' "$list" | LC_NUMERIC=C sort -t $'\t' -k3,3 -rn | head -n 5 | proc_table
+    top_mem="$(printf '%s\n' "$list" | LC_NUMERIC=C sort -t $'\t' -k5,5 -rn | head -n 1 || true)"
+    if [[ -n "$top_mem" ]]; then
+      IFS=$'\t' read -r _ _ _ _ top_mem_rss _ _ top_mem_name <<< "$top_mem"
+      viz_kv "Top memory" "$(admin_cut "$top_mem_name" 32) ($(admin_human_kb "${top_mem_rss:-0}"))"
+    fi
+
+    # 4. Users summary
+    viz_section "Users"
+    viz_kv "People accounts" "$people (including root)"
+    viz_kv "Logged in now" "$logged"
+    viz_kv "Administrators" "${admins:-none}"
+
+    # 5. Backups summary
     viz_section "Backups"
     viz_kv "Backups" "$count in $OSBUDDY_BACKUP_DIR"
     if (( count > 0 )); then
@@ -83,21 +153,21 @@ EOF
     fi
     viz_kv "Schedules" "$schedules"
 
-    # 5. Unified verdict
+    # 6. Unified verdict
     viz_section "Verdict"
     rc=0
     health_issues || rc=$?
-    status="$(admin_worse "$status" "$rc")"
+    if (( disk_crits > 0 || disk_warns > 0 )); then
+      viz_badge "$( (( disk_crits > 0 )) && echo crit || echo warn )" \
+        "disk/inode check: $disk_warns warning(s), $disk_crits critical (run disk.sh for details)"
+    fi
     if (( zombies > 0 )); then
       viz_badge warn "$zombies zombie process(es)"
-      status="$(admin_worse "$status" "$ADMIN_WARN")"
     fi
     if (( count == 0 )); then
       viz_badge warn "no backups yet: backup.sh create ~/Documents"
-      status="$(admin_worse "$status" "$ADMIN_WARN")"
-    elif (( now - newest > 7 * 86400 )); then
-      viz_badge warn "newest backup is $(admin_human_age $(( now - newest ))) old"
-      status="$(admin_worse "$status" "$ADMIN_WARN")"
+    elif (( max_age_sec > 0 && now - newest > max_age_sec )); then
+      viz_badge warn "newest backup is $(admin_human_age $(( now - newest ))) old (limit: ${OSBUDDY_BACKUP_MAX_AGE_DAYS}d)"
     fi
 
     case "$status" in
