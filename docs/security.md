@@ -14,7 +14,7 @@ OS-Buddy places a deterministic, fail-closed Bash security layer between the AI 
 
 ## Three-Tier Verdict Model (`check_safety`)
 
-Every shell command or structured tool action (`run_command: ...`, `write_file: ...`, `edit_file: ...`, `read_file: ...`) is classified fail-closed into one of three verdicts:
+Every shell command or structured tool action (`run_command: ...`, `write_file: ...`, `edit_file: ...`, `read_file: ...`, `list_dir: ...`, `search_text: ...`) is classified fail-closed into one of three verdicts:
 
 1. **`ALLOW`** — Read-only inspection commands (e.g., `ls`, `df`, `du`, `ps`, `cat`, `git status`/`log`/`diff`/`show`, `find` without mutators, `systemctl status`, `top -b`), including safe chains (`&&`, `||`, `;`, `|`) and harmless redirects (`>/dev/null`, `2>/dev/null`, `2>&1`). Runs immediately without prompting.
 2. **`ASK`** — State-modifying, sensitive, or unrecognized actions (e.g., writing/editing files, `rm`, `kill`, `chmod`, `sudo`, redirects, command substitutions `$(...)`/backticks, subshells, unclosed or ANSI-C `$'...'` quotes, or references to `.ssh`, `.aws`, `.gnupg`, `.env`, private keys, `/etc/shadow`). Triggers an interactive `[y/N]` prompt on `stderr` (defaulting to **No** on Enter, EOF, or non-interactive terminals).
@@ -34,6 +34,7 @@ Every shell command or structured tool action (`run_command: ...`, `write_file: 
 - **Path-traversal normalization (`_policy_normalize_path`, `_policy_normalize_command_paths`)**: Resolves `/../`, `/./`, and `//` in both structured file actions (`write_file: /tmp/../etc/passwd`) and shell command tokens (`echo x > /tmp/../etc/passwd`).
 - **Restricted "always allow" (`POLICY_NEVER_ALWAYS`)**: Session-wide `[a]` approval is blocked for chains/redirects, file writes/edits, privilege escalators (`sudo`, `doas`), destructive tools (`rm`, `dd`, `mkfs`), wrappers (`env`, `command`, `xargs`, `timeout`), interpreters (`python*`, `perl`, `ruby`, `node`, `awk`, `sed`), and network tools (`curl`, `wget`, `ssh`).
 - **Audit log integrity**: `audit_sanitize` flattens newlines/tabs to block log injection, `redact_secrets` scrubs API keys/tokens/PEM blocks, and `_audit_prepare_file` enforces `0700`/`0600` permissions while refusing symlinks.
+- **Tool middleware protections (`gate.sh`)**: Gates `list_dir` and `search_text` against sensitive paths, escalates `run_command` to `ASK` when `cwd` points into a sensitive directory, and scrubs secrets from `stdout`, `stderr`, `content`, `report`, `matches`, and `entries` in tool output JSON.
 
 ## Integrating with `src/tools/`
 

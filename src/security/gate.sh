@@ -80,7 +80,7 @@ _gate_json_field() {
 # ---------------------------------------------------------------------
 security_gate_tool() {
   local name="${1:-}" args="${2:-}" out="${3:-}"
-  local reason="" action="" target="" rc=0
+  local reason="" action="" target="" cwd="" rc=0
 
   [[ -n "$out" ]] || return 1
 
@@ -102,7 +102,12 @@ security_gate_tool() {
         _gate_json_error "command is empty" "$out"
         return 1
       fi
-      action="run_command: $target"
+      cwd="$(_gate_json_field "$args" cwd)"
+      if [[ -n "$cwd" ]] && policy_is_sensitive "$cwd" && [[ "$(check_safety "run_command: $target")" != BLOCK ]]; then
+        action="run_command (cwd=$cwd): $target"
+      else
+        action="run_command: $target"
+      fi
       ;;
     read_file)
       target="$(_gate_json_field "$args" path)"
@@ -111,6 +116,11 @@ security_gate_tool() {
         return 1
       fi
       action="read_file: $target"
+      ;;
+    list_dir|search_text)
+      target="$(_gate_json_field "$args" path)"
+      [[ -n "$target" ]] || target="."
+      action="${name}: $target"
       ;;
     write_file|edit_file)
       target="$(_gate_json_field "$args" path)"
@@ -159,7 +169,7 @@ security_sanitize_tool_result() {
   command -v jq >/dev/null 2>&1 || return 0
 
   dir="$(dirname "$out")"
-  for field in stdout stderr content report; do
+  for field in stdout stderr content report matches entries; do
     if jq -e --arg f "$field" 'has($f) and (.[$f] | type == "string") and (.[$f] | length > 0)' "$out" >/dev/null 2>&1; then
       val="$(jq -r --arg f "$field" '.[$f]' "$out")"
       if redact_has_secrets "$val"; then

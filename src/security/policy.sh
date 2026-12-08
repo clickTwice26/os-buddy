@@ -546,7 +546,7 @@ check_safety() {
       policy_check_write "$(_policy_trim "${command_line#*:}")"
       return 0
       ;;
-    read_file:*)
+    read_file:*|list_dir:*|search_text:*)
       policy_check_read "$(_policy_trim "${command_line#*:}")"
       return 0
       ;;
@@ -554,7 +554,7 @@ check_safety() {
       policy_check_write "$(_policy_trim "${command_line#* }")"
       return 0
       ;;
-    read_file[[:space:]]*)
+    read_file[[:space:]]*|list_dir[[:space:]]*|search_text[[:space:]]*)
       policy_check_read "$(_policy_trim "${command_line#* }")"
       return 0
       ;;
@@ -656,7 +656,7 @@ policy_can_always() {
   fi
 
   case "$command_line" in
-    write_file:*|write_file[[:space:]]*|edit_file:*|edit_file[[:space:]]*|read_file:*|read_file[[:space:]]*)
+    write_file:*|write_file[[:space:]]*|edit_file:*|edit_file[[:space:]]*|read_file:*|read_file[[:space:]]*|list_dir:*|list_dir[[:space:]]*|search_text:*|search_text[[:space:]]*)
       return 1
       ;;
   esac
