@@ -3,7 +3,7 @@
 # Works offline on Linux and macOS (POSIX/Bash compatible).
 #
 # Usage:
-#   health.sh [-h|--help]
+#   health.sh [--short] [-h|--help]
 
 set -u
 set -o pipefail
@@ -19,10 +19,12 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_HEALTH_LOADED:-}" ]]; then
 
   health_usage() {
     cat <<'EOF'
-Usage: health.sh
+Usage: health.sh [--short]
 
 Shows uptime, CPU usage, load, memory, swap and the fullest disk,
 each with a bar, then one overall verdict.
+
+  -s, --short   print a single-line summary instead of the full report
 
 Exit code: 0 healthy, 4 warning, 5 critical, 1 error, 2 usage error.
 Levels: OSBUDDY_WARN_PCT (default 70) and OSBUDDY_CRIT_PCT (default 90).
@@ -44,7 +46,7 @@ EOF
   health_cores() {
     local n
     n="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || true)"
-    [[ "$n" =~ ^[0-9]+$ ]] || n=1
+    admin_is_uint "$n" && (( n > 0 )) || n=1
     printf '%s\n' "$n"
   }
 
@@ -55,23 +57,27 @@ EOF
   health_uptime_seconds() {
     local boot
     if [[ -r /proc/uptime ]]; then
-      awk '{ printf "%d\n", $1 }' /proc/uptime
+      LC_NUMERIC=C awk '{ printf "%d\n", $1 }' /proc/uptime
     else
       boot="$(sysctl -n kern.boottime 2>/dev/null | health_parse_boottime || true)"
-      [[ "$boot" =~ ^[0-9]+$ ]] && printf '%s\n' $(( $(date +%s) - boot )) || printf '0\n'
+      if admin_is_uint "$boot"; then
+        printf '%s\n' $(( $(date +%s) - boot ))
+      else
+        printf '0\n'
+      fi
     fi
   }
 
   health_load() {
     if [[ -r /proc/loadavg ]]; then
-      awk '{ print $1, $2, $3 }' /proc/loadavg
+      LC_NUMERIC=C awk '{ print $1, $2, $3 }' /proc/loadavg
     else
-      sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $1, $2, $3 }'
+      LC_NUMERIC=C sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $1, $2, $3 }' || printf '0 0 0\n'
     fi
   }
 
   health_parse_proc_stat() {
-    awk '
+    LC_NUMERIC=C awk '
       {
         idle = $5 + $6; total = 0
         for (i = 2; i <= 9; i++) total += $i
@@ -85,22 +91,48 @@ EOF
       }'
   }
 
+  # Parse macOS `top -l 2 -n 0` output (uses the final CPU usage sample).
+  health_parse_macos_top() {
+    LC_NUMERIC=C awk '
+      /CPU usage:/ {
+        for (i = 1; i <= NF; i++) {
+          if ($(i+1) ~ /^idle/) {
+            val = $i
+            sub(/%/, "", val)
+            idle = val + 0
+          }
+        }
+      }
+      END {
+        if (idle == "") exit 1
+        busy = 100 - idle
+        if (busy < 0) busy = 0
+        if (busy > 100) busy = 100
+        printf "%d\n", busy + 0.5
+      }'
+  }
+
   health_cpu_pct() {
-    local a b
+    local a b pct=""
     if [[ -r /proc/stat ]]; then
       a="$(head -n 1 /proc/stat)"
       sleep 0.5
       b="$(head -n 1 /proc/stat)"
-      printf '%s\n%s\n' "$a" "$b" | health_parse_proc_stat
-    else
-      ps -A -o %cpu= 2>/dev/null | awk -v cores="$(health_cores)" '
-        { sum += $1 }
-        END { p = sum / cores; if (p > 100) p = 100; printf "%d\n", p }'
+      pct="$(printf '%s\n%s\n' "$a" "$b" | health_parse_proc_stat)"
+    elif command -v top >/dev/null 2>&1; then
+      pct="$(top -l 2 -n 0 -s 1 2>/dev/null | health_parse_macos_top || true)"
     fi
+    if ! admin_is_uint "${pct:-}"; then
+      pct="$(LC_NUMERIC=C ps -A -o %cpu= 2>/dev/null | LC_NUMERIC=C awk -v cores="$(health_cores)" '
+        { sum += $1 }
+        END { p = sum / cores; if (p > 100) p = 100; printf "%d\n", p }' || printf '0')"
+    fi
+    admin_clamp_pct "${pct:-0}"
+    printf '\n'
   }
 
   health_parse_meminfo() {
-    awk '
+    LC_NUMERIC=C awk '
       $1 == "MemTotal:"     { total = $2 }
       $1 == "MemAvailable:" { avail = $2 }
       $1 == "MemFree:"      { free = $2 }
@@ -110,12 +142,16 @@ EOF
       $1 == "SwapFree:"     { sf = $2 }
       END {
         if (avail == "") avail = free + buf + cached
-        printf "%d %d %d %d\n", total, total - avail, st, st - sf
+        used = total - avail
+        if (used < 0) used = 0
+        sused = st - sf
+        if (sused < 0) sused = 0
+        printf "%d %d %d %d\n", total, used, st, sused
       }'
   }
 
   health_parse_vm_stat() {
-    awk '
+    LC_NUMERIC=C awk '
       /page size of/                  { size = $8 }
       /^Pages active:/                { act = $3 }
       /^Pages wired down:/            { wired = $4 }
@@ -128,7 +164,7 @@ EOF
   }
 
   health_parse_swapusage() {
-    awk '
+    LC_NUMERIC=C awk '
       function kb(v) {
         if (v ~ /G$/) return v * 1024 * 1024
         if (v ~ /M$/) return v * 1024
@@ -145,8 +181,8 @@ EOF
     else
       total=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 ))
       printf '%s %s %s\n' "$total" \
-        "$(vm_stat 2>/dev/null | health_parse_vm_stat)" \
-        "$(sysctl -n vm.swapusage 2>/dev/null | health_parse_swapusage)"
+        "$(vm_stat 2>/dev/null | health_parse_vm_stat || echo 0)" \
+        "$(sysctl -n vm.swapusage 2>/dev/null | health_parse_swapusage || echo '0 0')"
     fi
   }
 
@@ -154,6 +190,7 @@ EOF
 
   health_format_uptime() {
     local s="${1:-0}" d h m out=""
+    admin_is_uint "$s" || s=0
     d=$(( s / 86400 ))
     h=$(( s % 86400 / 3600 ))
     m=$(( s % 3600 / 60 ))
@@ -163,7 +200,7 @@ EOF
   }
 
   health_pct() {
-    if (( $2 > 0 )); then printf '%d\n' $(( $1 * 100 / $2 )); else printf '0\n'; fi
+    if (( ${2:-0} > 0 )); then printf '%d\n' $(( $1 * 100 / $2 )); else printf '0\n'; fi
   }
 
   # ---- collection and report ----
@@ -176,17 +213,19 @@ EOF
     HEALTH_CORES="$(health_cores)"
     load="$(health_load)"
     read -r l1 l5 l15 <<< "${load:-0 0 0}"
-    load_pct="$(awk -v l="${l1:-0}" -v c="$HEALTH_CORES" 'BEGIN { printf "%d", l * 100 / c + 0.5 }')"
+    load_pct="$(LC_NUMERIC=C awk -v l="${l1:-0}" -v c="$HEALTH_CORES" 'BEGIN { printf "%d", l * 100 / c + 0.5 }')"
+    admin_is_uint "$load_pct" || load_pct=0
     cpu="$(health_cpu_pct)"
+    admin_is_uint "$cpu" || cpu=0
     mem="$(health_memory)"
     read -r total used st su <<< "${mem:-0 0 0 0}"
 
-    disk="$(disk_list | sort -t $'\t' -k6,6n | tail -n 1 || true)"
+    disk="$(disk_list | LC_NUMERIC=C sort -t $'\t' -k6,6n | tail -n 1 || true)"
     IFS=$'\t' read -r mount _ dsize dused _ dpct <<< "${disk:-/	-	0	0	0	0}"
 
     HEALTH_ROWS=()
-    HEALTH_ROWS+=("CPU usage|${cpu:-0}|measured over 0.5 s")
-    HEALTH_ROWS+=("Load (1 min)|${load_pct:-0}|$l1 / $l5 / $l15 on $HEALTH_CORES cores")
+    HEALTH_ROWS+=("CPU usage|$cpu|measured over 0.5 s")
+    HEALTH_ROWS+=("Load (1 min)|$load_pct|$l1 / $l5 / $l15 on $HEALTH_CORES cores")
     HEALTH_ROWS+=("Memory|$(health_pct "${used:-0}" "${total:-0}")|$(admin_human_kb "${used:-0}") of $(admin_human_kb "${total:-0}")")
     if (( ${st:-0} > 0 )); then
       HEALTH_ROWS+=("Swap|$(health_pct "${su:-0}" "$st")|$(admin_human_kb "${su:-0}") of $(admin_human_kb "$st")")
@@ -214,7 +253,7 @@ EOF
       level="$(viz_level "$pct")"
       [[ "$level" == ok ]] && continue
       if (( pct > 100 )); then
-        text="$name is $(awk -v p="$pct" 'BEGIN { printf "%.1f", p / 100 }')x what the cores can run ($detail)"
+        text="$name is $(LC_NUMERIC=C awk -v p="$pct" 'BEGIN { printf "%.1f", p / 100 }')x what the cores can run ($detail)"
       else
         text="$name is at $pct% ($detail)"
       fi
@@ -228,15 +267,45 @@ EOF
     return "$status"
   }
 
+  health_status_only() {
+    local row name pct detail level status="$ADMIN_OK"
+    for row in ${HEALTH_ROWS[@]+"${HEALTH_ROWS[@]}"}; do
+      IFS='|' read -r name pct detail <<< "$row"
+      level="$(viz_level "$pct")"
+      case "$level" in
+        crit) status="$(admin_worse "$status" "$ADMIN_CRIT")" ;;
+        warn) status="$(admin_worse "$status" "$ADMIN_WARN")" ;;
+      esac
+    done
+    return "$status"
+  }
+
   admin_cmd_health() {
-    local status
-    case "${1:-}" in
-      -h|--help) health_usage; return 0 ;;
-      "")        ;;
-      *)         admin_error "unknown argument: $1"; health_usage >&2; return "$ADMIN_USAGE" ;;
-    esac
+    local short=0 status=0 arg summary="" row name pct detail badge="ok"
+    for arg in "$@"; do
+      case "$arg" in
+        -h|--help)  health_usage; return 0 ;;
+        -s|--short) short=1 ;;
+        *)          admin_error "unknown argument: $arg"; health_usage >&2; return "$ADMIN_USAGE" ;;
+      esac
+    done
 
     health_collect
+
+    if (( short == 1 )); then
+      health_status_only || status=$?
+      for row in ${HEALTH_ROWS[@]+"${HEALTH_ROWS[@]}"}; do
+        IFS='|' read -r name pct detail <<< "$row"
+        summary+="${summary:+ | }${name}: ${pct}%"
+      done
+      case "$status" in
+        "$ADMIN_OK")   badge="ok" ;;
+        "$ADMIN_WARN") badge="warn" ;;
+        *)             badge="crit" ;;
+      esac
+      viz_badge "$badge" "$summary"
+      return "$status"
+    fi
 
     viz_title "System health"
     viz_section "System"
@@ -250,8 +319,7 @@ EOF
     health_table
 
     viz_section "Verdict"
-    health_issues
-    status=$?
+    health_issues || status=$?
     case "$status" in
       "$ADMIN_OK")   viz_badge ok   "System is healthy" ;;
       "$ADMIN_WARN") viz_badge warn "System needs attention soon" ;;
