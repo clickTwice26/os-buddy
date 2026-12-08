@@ -205,4 +205,65 @@ if [[ -z "${_OSBUDDY_SRC_TOOLS_FILE_LOADED:-}" ]]; then
       return 1
     fi
   }
+
+  # Direct low-level directory lister.
+  #   $1 path   $2 max_depth (default 2)   $3 output file
+  tool_exec_list_dir() {
+    local path="$1" depth="${2:-2}" out_file="$3"
+    [[ "$depth" =~ ^[0-9]+$ ]] && (( depth >= 1 && depth <= 6 )) || depth=2
+    find "$path" -maxdepth "$depth" \
+      \( -name .git -o -name node_modules \) -prune -o \
+      -print 2>/dev/null | sort | head -n 500 > "$out_file" || true
+    tools_truncate_file "$out_file"
+  }
+
+  # JSON tool: list_dir(path, [max_depth])
+  tool_list_dir() {
+    local args="$1" out="$2" path depth tmp count
+    tools_require_json "$args" "$out" || return 1
+
+    path="$(jq -r '.path // "."' "$args")"
+    depth="$(tools_json_int "$args" max_depth 2)"
+    [[ -n "$path" ]] || path="."
+    [[ -d "$path" ]] || { tools_error "not a directory: $path" "$out"; return 1; }
+    [[ -r "$path" ]] || { tools_error "permission denied: $path" "$out"; return 1; }
+
+    tmp="$(mktemp)"
+    tools_register_tmp "$tmp"
+    tool_exec_list_dir "$path" "$depth" "$tmp"
+    count="$(wc -l < "$tmp" | tr -d ' ')"
+    jq -n --rawfile e "$tmp" --argjson c "$count" '{entries: $e, count: $c}' > "$out"
+    rm -f "$tmp"
+    return 0
+  }
+
+  # Direct low-level literal text search (skips .git and binary files).
+  #   $1 path   $2 pattern   $3 max_results (default 50)   $4 output file
+  tool_exec_search_text() {
+    local path="$1" pattern="$2" max_results="${3:-50}" out_file="$4"
+    [[ "$max_results" =~ ^[0-9]+$ ]] && (( max_results >= 1 && max_results <= 500 )) || max_results=50
+    grep -rnIF --exclude-dir=.git --exclude-dir=node_modules -- "$pattern" "$path" 2>/dev/null |
+      head -n "$max_results" > "$out_file" || true
+    tools_truncate_file "$out_file"
+  }
+
+  # JSON tool: search_text(path, pattern, [max_results])
+  tool_search_text() {
+    local args="$1" out="$2" path pattern max_res tmp count
+    tools_require_json "$args" "$out" || return 1
+
+    path="$(jq -r '.path // "."' "$args")"
+    pattern="$(jq -r '.pattern // ""' "$args")"
+    max_res="$(tools_json_int "$args" max_results 50)"
+    [[ -n "$pattern" ]] || { tools_error "pattern is empty" "$out"; return 1; }
+    [[ -e "$path" ]] || { tools_error "path not found: $path" "$out"; return 1; }
+
+    tmp="$(mktemp)"
+    tools_register_tmp "$tmp"
+    tool_exec_search_text "$path" "$pattern" "$max_res" "$tmp"
+    count="$(wc -l < "$tmp" | tr -d ' ')"
+    jq -n --rawfile m "$tmp" --argjson c "$count" '{matches: $m, count: $c}' > "$out"
+    rm -f "$tmp"
+    return 0
+  }
 fi

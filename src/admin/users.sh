@@ -3,7 +3,7 @@
 # Works offline on Linux (standard + BusyBox/Alpine) and macOS.
 #
 # Usage:
-#   users.sh [add NAME [--admin] [--shell PATH] | lock NAME | unlock NAME | delete NAME] [--yes] [--dry-run] [-h|--help]
+#   users.sh [info NAME | add NAME [--admin] [--shell PATH] [--home PATH] | lock NAME | unlock NAME | delete NAME] [--json] [--yes] [--dry-run] [-h|--help]
 
 set -u
 set -o pipefail
@@ -17,13 +17,16 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_USERS_LOADED:-}" ]]; then
 
   users_usage() {
     cat <<'EOF'
-Usage: users.sh [ACTION NAME] [--admin] [--shell PATH] [--yes] [--dry-run]
+Usage: users.sh [ACTION NAME] [--admin] [--shell PATH] [--home PATH] [--json] [--yes] [--dry-run]
 
   (nothing)       people accounts, administrators, who is logged in
-  add NAME        create an account with a home folder (--admin, --shell PATH)
+  info NAME       detailed profile for one user (UID, groups, home, lock, processes)
+  add NAME        create an account with a home folder (--admin, --shell, --home)
   lock NAME       block logins for the account (files are kept)
   unlock NAME     allow logins again
   delete NAME     remove the account; the home folder is KEPT
+
+  -j, --json      emit machine-readable JSON output (overview and info)
 
 Changes need sudo/root. root, your own account and system accounts are protected.
 Exit code: 0 done, 1 error or refused, 2 usage error.
@@ -130,23 +133,71 @@ EOF
   }
 
   users_overview() {
-    local name uid home shell admins admin_line status rows=""
+    local name uid home shell admins admin_line status rows="" is_locked is_adm is_super
+    local -a json_people=() json_admins=() json_who=()
     admins="$(users_admins)"
     admin_line="$(printf '%s' "$admins" | tr '\n' ' ')"
     admin_line="${admin_line% }"
 
-    viz_title "Users"
-    viz_section "Accounts for people"
     while IFS=$'\t' read -r name uid home shell; do
       [[ -n "$name" ]] || continue
       status="active"
+      is_locked=false is_adm=false is_super=false
       [[ "$shell" == */nologin || "$shell" == */false ]] && status="no login"
-      users_is_locked "$name" && status="$status, ${VIZ_RED}locked${VIZ_RESET}"
-      grep -qx "$name" <<< "$admins" && status="$status, ${VIZ_YELLOW}admin${VIZ_RESET}"
-      (( uid == 0 )) && status="${VIZ_YELLOW}superuser${VIZ_RESET}"
+      if users_is_locked "$name"; then
+        status="$status, ${VIZ_RED}locked${VIZ_RESET}"
+        is_locked=true
+      fi
+      if grep -qx "$name" <<< "$admins"; then
+        status="$status, ${VIZ_YELLOW}admin${VIZ_RESET}"
+        is_adm=true
+      fi
+      if (( uid == 0 )); then
+        status="${VIZ_YELLOW}superuser${VIZ_RESET}"
+        is_super=true
+      fi
+      json_people+=("$(admin_json_object \
+        "$(admin_json_kv name "$name")" \
+        "$(admin_json_kv uid "$uid" num)" \
+        "$(admin_json_kv home "$home")" \
+        "$(admin_json_kv shell "${shell:--}")" \
+        "$(admin_json_kv locked "$is_locked" bool)" \
+        "$(admin_json_kv admin "$is_adm" bool)" \
+        "$(admin_json_kv superuser "$is_super" bool)")")
       [[ "$name" == "$(id -un)" ]] && name="$name (you)"
       rows+="$name"$'\t'"$uid"$'\t'"$home"$'\t'"${shell:--}"$'\t'"$status"$'\n'
     done < <(users_people)
+
+    if (( ${ADMIN_JSON:-0} == 1 )); then
+      local a u t s f all_cnt
+      all_cnt="$(users_all | grep -c . || true)"
+      for a in $admins; do
+        json_admins+=("$(admin_json_escape "$a")")
+      done
+      while IFS=$'\t' read -r u t s f; do
+        [[ -n "$u" ]] || continue
+        json_who+=("$(admin_json_object \
+          "$(admin_json_kv user "$u")" \
+          "$(admin_json_kv terminal "$t")" \
+          "$(admin_json_kv since "$s")" \
+          "$(admin_json_kv from "$f")")")
+      done < <(who 2>/dev/null | awk -v OFS='\t' '{
+        from = "local"
+        if (match($0, /\(.*\)/)) from = substr($0, RSTART + 1, RLENGTH - 2)
+        since = $3 " " $4; if ($5 !~ /^\(/ && $5 != "") since = since " " $5
+        print $1, $2, since, from
+      }' || true)
+      admin_json_object \
+        "$(admin_json_kv people "$(admin_json_array ${json_people[@]+"${json_people[@]}"})" raw)" \
+        "$(admin_json_kv all_accounts "$all_cnt" num)" \
+        "$(admin_json_kv administrators "$(admin_json_array ${json_admins[@]+"${json_admins[@]}"})" raw)" \
+        "$(admin_json_kv logged_in "$(admin_json_array ${json_who[@]+"${json_who[@]}"})" raw)"
+      printf '\n'
+      return 0
+    fi
+
+    viz_title "Users"
+    viz_section "Accounts for people"
     printf 'User\tUID\tHome\tShell\tStatus\n%s' "$rows" | viz_table
     viz_kv "All accounts" "$(users_all | grep -c . || true) (including system accounts)"
     viz_kv "Administrators" "${admin_line:-none}"
@@ -159,6 +210,50 @@ EOF
       { last -n 5 2>/dev/null || last -5 2>/dev/null || true; } |
         grep -v -e '^$' -e 'begins' | head -n 5 | sed "s/^/  $VIZ_DIM/; s/\$/$VIZ_RESET/" || true
     fi
+    return 0
+  }
+
+  users_info() {
+    local name="${1:-}" row uid gid home shell groups_str locked=false home_exists=false active_procs=0
+    local -a grp_json=()
+    local g
+    [[ -n "$name" ]] || { admin_error "users info needs a NAME"; return "$ADMIN_USAGE"; }
+    users_exists "$name" || { admin_error "no user named '$name'"; return "$ADMIN_ERR"; }
+
+    row="$(users_all | awk -F'\t' -v n="$name" '$1 == n { print; exit }' || true)"
+    IFS=$'\t' read -r _ uid home shell <<< "${row:-$name	$(id -u "$name")	-	-}"
+    gid="$(id -g "$name" 2>/dev/null || printf '0')"
+    groups_str="$(id -Gn "$name" 2>/dev/null || printf '%s' "$name")"
+    users_is_locked "$name" && locked=true
+    [[ -n "$home" && -d "$home" ]] && home_exists=true
+    active_procs="$(ps -u "$name" -o pid= 2>/dev/null | grep -c . || true)"
+
+    if (( ${ADMIN_JSON:-0} == 1 )); then
+      for g in $groups_str; do
+        grp_json+=("$(admin_json_escape "$g")")
+      done
+      admin_json_object \
+        "$(admin_json_kv name "$name")" \
+        "$(admin_json_kv uid "${uid:-0}" num)" \
+        "$(admin_json_kv gid "${gid:-0}" num)" \
+        "$(admin_json_kv groups "$(admin_json_array ${grp_json[@]+"${grp_json[@]}"})" raw)" \
+        "$(admin_json_kv home "${home:--}")" \
+        "$(admin_json_kv home_exists "$home_exists" bool)" \
+        "$(admin_json_kv shell "${shell:--}")" \
+        "$(admin_json_kv locked "$locked" bool)" \
+        "$(admin_json_kv active_processes "$active_procs" num)"
+      printf '\n'
+      return 0
+    fi
+
+    viz_title "User $name"
+    viz_section "Profile"
+    viz_kv "UID / GID" "${uid:-?} / ${gid:-?}"
+    viz_kv "Groups" "$groups_str"
+    viz_kv "Home" "${home:--} ($( [[ "$home_exists" == true ]] && echo exists || echo missing ))"
+    viz_kv "Shell" "${shell:--}"
+    viz_kv "Locked" "$( [[ "$locked" == true ]] && echo yes || echo no )"
+    viz_kv "Processes" "$active_procs running"
     return 0
   }
 
@@ -201,12 +296,16 @@ EOF
 
   # ---- state-changing operations ----
 
-  # Args: $1=name, $2=is_admin (0|1), $3=approved (0|1, optional), $4=shell (optional)
+  # Args: $1=name, $2=is_admin (0|1), $3=approved (0|1, optional), $4=shell (optional), $5=home (optional)
   users_add() {
-    local name="${1:-}" is_admin="${2:-0}" approved="${3:-${ADMIN_YES:-0}}" shell="${4:-}"
+    local name="${1:-}" is_admin="${2:-0}" approved="${3:-${ADMIN_YES:-0}}" shell="${4:-}" home="${5:-}"
     local -a cmd
     users_check "$name" new || return $?
     [[ -n "$shell" ]] && { users_check_shell "$shell" || return $?; }
+    if [[ -n "$home" && "$home" != /* ]]; then
+      admin_error "--home must be an absolute path: $home"
+      return "$ADMIN_USAGE"
+    fi
     users_set_sudo
     viz_title "Add user $name"
 
@@ -218,16 +317,24 @@ EOF
         admin_exec "Set login shell to $shell" --approved "$approved" \
           ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} dscl . -create "/Users/$name" UserShell "$shell" || return "$ADMIN_ERR"
       fi
+      if [[ -n "$home" ]]; then
+        admin_exec "Set home directory to $home" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} dscl . -create "/Users/$name" NFSHomeDirectory "$home" || return "$ADMIN_ERR"
+      fi
     elif command -v useradd >/dev/null 2>&1; then
-      admin_exec "Create the account with a home folder" --approved "$approved" \
-        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} useradd -m -s "${shell:-/bin/bash}" "$name" || return "$ADMIN_ERR"
+      cmd=(${USERS_SUDO[@]+"${USERS_SUDO[@]}"} useradd -m -s "${shell:-/bin/bash}")
+      [[ -n "$home" ]] && cmd+=(-d "$home")
+      cmd+=("$name")
+      admin_exec "Create the account with a home folder" --approved "$approved" "${cmd[@]}" || return "$ADMIN_ERR"
       if [[ "$is_admin" == 1 ]]; then
         admin_exec "Make it an administrator" --approved "$approved" \
           ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} usermod -aG "$(users_admin_group)" "$name" || return "$ADMIN_ERR"
       fi
     else
-      admin_exec "Create the account with a home folder" --approved "$approved" \
-        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} adduser -D -s "${shell:-/bin/sh}" "$name" || return "$ADMIN_ERR"
+      cmd=(${USERS_SUDO[@]+"${USERS_SUDO[@]}"} adduser -D -s "${shell:-/bin/sh}")
+      [[ -n "$home" ]] && cmd+=(-h "$home")
+      cmd+=("$name")
+      admin_exec "Create the account with a home folder" --approved "$approved" "${cmd[@]}" || return "$ADMIN_ERR"
       if [[ "$is_admin" == 1 ]]; then
         admin_exec "Make it an administrator" --approved "$approved" \
           ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} addgroup "$name" "$(users_admin_group)" || return "$ADMIN_ERR"
@@ -336,7 +443,7 @@ EOF
   }
 
   admin_cmd_users() {
-    local is_admin=0 approved="${ADMIN_YES:-0}" shell="" i=0 arg
+    local is_admin=0 approved="${ADMIN_YES:-0}" shell="" home="" i=0 arg
     local -a pos=() args=("$@")
 
     while (( i < ${#args[@]} )); do
@@ -357,6 +464,14 @@ EOF
         --shell=*)
           shell="${arg#--shell=}"
           ;;
+        --home)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--home requires a path"; return "$ADMIN_USAGE"; }
+          home="${args[i]}"
+          ;;
+        --home=*)
+          home="${arg#--home=}"
+          ;;
         -*)
           admin_error "unknown option: $arg"
           users_usage >&2
@@ -371,7 +486,8 @@ EOF
 
     case "${pos[0]:-}" in
       "")        users_overview ;;
-      add)       users_add "${pos[1]:-}" "$is_admin" "$approved" "$shell" ;;
+      info)      users_info "${pos[1]:-}" ;;
+      add)       users_add "${pos[1]:-}" "$is_admin" "$approved" "$shell" "$home" ;;
       lock)      users_lock "${pos[1]:-}" lock "$approved" ;;
       unlock)    users_lock "${pos[1]:-}" unlock "$approved" ;;
       delete)    users_delete "${pos[1]:-}" "$approved" ;;

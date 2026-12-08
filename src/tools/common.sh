@@ -70,21 +70,60 @@ tools_json_str() {
   jq -r --arg k "$key" --arg d "$def" 'if (.[$k] // null) == null then $d else (.[$k] | tostring) end' "$args"
 }
 
-# Cap a regular non-symlink file in-place to TOOLS_OUTPUT_CAP bytes,
+tools_json_int() {
+  local args="$1" key="$2" def="${3:-0}" val
+  val="$(jq -r --arg k "$key" --arg d "$def" 'if (.[$k] // null) == null then $d else (.[$k] | tostring) end' "$args" 2>/dev/null || printf '%s' "$def")"
+  [[ "$val" =~ ^-?[0-9]+$ ]] && printf '%s' "$val" || printf '%s' "$def"
+}
+
+tools_json_bool() {
+  local args="$1" key="$2" def="${3:-false}" val
+  val="$(jq -r --arg k "$key" --arg d "$def" 'if (.[$k] // null) == null then $d else (.[$k] | tostring) end' "$args" 2>/dev/null || printf '%s' "$def")"
+  [[ "$val" == true || "$val" == 1 ]] && printf 'true' || printf 'false'
+}
+
+tools_result_ok() {
+  local path="$1" out="$2"
+  if tools_has_jq; then
+    jq -n --arg p "$path" '{ok: true, path: $p}' > "$out"
+  else
+    printf '{"ok":true,"path":%s}\n' "$(tools_json_escape "$path")" > "$out"
+  fi
+}
+
+# Temp-file/directory cleanup registry.
+_TOOLS_TMP_PATHS=()
+tools_register_tmp() {
+  local p
+  for p in "$@"; do
+    [[ -n "$p" ]] && _TOOLS_TMP_PATHS+=("$p")
+  done
+}
+
+tools_cleanup_all() {
+  local p
+  for p in ${_TOOLS_TMP_PATHS[@]+"${_TOOLS_TMP_PATHS[@]}"}; do
+    [[ -n "$p" && "$p" != "/" ]] && rm -rf "$p" 2>/dev/null || true
+  done
+  _TOOLS_TMP_PATHS=()
+}
+
+# Cap a regular non-symlink file in-place to TOOLS_OUTPUT_CAP (or $2) bytes,
 # preserving head and tail.
 tools_truncate_file() {
-  local file="$1" size half dir tmp
+  local file="$1" cap="${2:-$TOOLS_OUTPUT_CAP}" size half dir tmp
+  [[ "$cap" =~ ^[0-9]+$ ]] && (( cap >= 256 )) || cap="$TOOLS_OUTPUT_CAP"
   [[ -f "$file" && ! -L "$file" ]] || return 0
   size="$(wc -c < "$file" | tr -d ' ')"
   [[ "$size" =~ ^[0-9]+$ ]] || return 0
-  (( size > TOOLS_OUTPUT_CAP )) || return 0
+  (( size > cap )) || return 0
 
-  half=$(( TOOLS_OUTPUT_CAP / 2 ))
+  half=$(( cap / 2 ))
   dir="$(dirname "$file")"
   tmp="$(mktemp "$dir/.tools-cut.XXXXXX")" || return 1
   if {
     head -c "$half" "$file"
-    printf '\n...[truncated %d bytes]...\n' $(( size - TOOLS_OUTPUT_CAP ))
+    printf '\n...[truncated %d bytes]...\n' $(( size - cap ))
     tail -c "$half" "$file"
   } > "$tmp" && mv "$tmp" "$file"; then
     return 0

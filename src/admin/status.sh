@@ -3,7 +3,7 @@
 # Works offline on Linux and macOS (POSIX/Bash compatible).
 #
 # Usage:
-#   status.sh [--brief] [-h|--help]
+#   status.sh [--brief] [--watch [SEC]] [--count N] [--json] [-h|--help]
 
 set -u
 set -o pipefail
@@ -28,31 +28,26 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_STATUS_LOADED:-}" ]]; then
 
   status_usage() {
     cat <<'EOF'
-Usage: status.sh [--brief]
+Usage: status.sh [--brief] [--watch [SEC]] [--count N] [--json]
 
 One screen with system health, top processes, users and backups,
 then one overall verdict. For details use: health.sh, disk.sh, proc.sh, users.sh, backup.sh.
 
-  -b, --brief   print a single-line status summary instead of the full dashboard
+  -b, --brief        print a single-line status summary instead of the full dashboard
+  -w, --watch [SEC]  refresh continuously every SEC seconds (default 5)
+  -c, --count N      stop after N watch iterations (default: unlimited)
+  -j, --json         emit machine-readable JSON output
 
 Exit code: 0 all fine, 4 warning, 5 critical, 2 usage error.
 EOF
   }
 
-  admin_cmd_status() {
-    local brief=0 arg
-    for arg in "$@"; do
-      case "$arg" in
-        -h|--help)  status_usage; return 0 ;;
-        -b|--brief) brief=1 ;;
-        *)          admin_error "unknown argument: $arg"; status_usage >&2; return "$ADMIN_USAGE" ;;
-      esac
-    done
-
+  status_render_once() {
+    local brief="$1"
     local status="$ADMIN_OK" rc=0 list total_procs zombies top_mem top_mem_name top_mem_rss
     local people logged admins f m newest=0 count=0 now schedules max_age_sec
     local mount dev size used free pct ipct level disk_warns=0 disk_crits=0 disk_total=0
-    local health_rc=0 badge="ok" h_label="OK"
+    local health_rc=0 badge="ok" h_label="OK" top_cpu_rows
 
     now="$(date +%s)"
     max_age_sec=$(( OSBUDDY_BACKUP_MAX_AGE_DAYS * 86400 ))
@@ -85,6 +80,8 @@ EOF
     total_procs="$(printf '%s\n' "$list" | grep -c . || true)"
     zombies="$(printf '%s\n' "$list" | awk -F'\t' '$7 ~ /^Z/' | grep -c . || true)"
     (( zombies > 0 )) && status="$(admin_worse "$status" "$ADMIN_WARN")"
+    top_cpu_rows="$(printf '%s\n' "$list" | LC_NUMERIC=C sort -t $'\t' -k3,3 -rn | head -n 5 || true)"
+    top_mem="$(printf '%s\n' "$list" | LC_NUMERIC=C sort -t $'\t' -k5,5 -rn | head -n 1 || true)"
 
     people="$(users_people | grep -c . || true)"
     logged="$(who 2>/dev/null | awk '{ print $1 }' | sort -u | grep -c . || true)"
@@ -101,6 +98,38 @@ EOF
 
     if (( count == 0 )) || (( max_age_sec > 0 && now - newest > max_age_sec )); then
       status="$(admin_worse "$status" "$ADMIN_WARN")"
+    fi
+
+    if (( ${ADMIN_JSON:-0} == 1 )); then
+      local overall="ok" newest_age=0 h_json d_json p_json u_json b_json
+      (( status == ADMIN_WARN )) && overall="warn"
+      (( status == ADMIN_CRIT )) && overall="crit"
+      (( count > 0 )) && newest_age=$(( now - newest ))
+      h_json="$(health_to_json "$health_rc" | tr -d '\n')"
+      d_json="$(admin_json_object \
+        "$(admin_json_kv monitored "$disk_total" num)" \
+        "$(admin_json_kv warnings "$disk_warns" num)" \
+        "$(admin_json_kv critical "$disk_crits" num)")"
+      p_json="$(admin_json_object \
+        "$(admin_json_kv total "$total_procs" num)" \
+        "$(admin_json_kv zombies "$zombies" num)" \
+        "$(admin_json_kv top_cpu "$(printf '%s\n' "$top_cpu_rows" | proc_rows_to_json)" raw)")"
+      u_json="$(admin_json_object \
+        "$(admin_json_kv people "$people" num)" \
+        "$(admin_json_kv logged_in "$logged" num)")"
+      b_json="$(admin_json_object \
+        "$(admin_json_kv count "$count" num)" \
+        "$(admin_json_kv newest_age_seconds "$newest_age" num)" \
+        "$(admin_json_kv schedules "$schedules" num)")"
+      admin_json_object \
+        "$(admin_json_kv status "$overall")" \
+        "$(admin_json_kv health "$h_json" raw)" \
+        "$(admin_json_kv disks "$d_json" raw)" \
+        "$(admin_json_kv processes "$p_json" raw)" \
+        "$(admin_json_kv users "$u_json" raw)" \
+        "$(admin_json_kv backups "$b_json" raw)"
+      printf '\n'
+      return "$status"
     fi
 
     if (( brief == 1 )); then
@@ -120,32 +149,26 @@ EOF
 
     viz_title "System status"
     viz_kv "OS" "$(health_os), $(uname -m)"
-    viz_kv "Uptime" "$(health_format_uptime "$(health_uptime_seconds)")"
+    viz_kv "Uptime" "$(health_format_uptime "$HEALTH_UPTIME_SEC")"
 
-    # 1. Health summary
     viz_section "Health"
     health_table
 
-    # 2. Disk summary
     viz_section "Disks"
     viz_kv "Monitored" "$disk_total filesystem(s) ($disk_warns warning, $disk_crits critical)"
 
-    # 3. Top 5 processes by CPU + top memory consumer
     viz_section "Top 5 processes by CPU"
-    printf '%s\n' "$list" | LC_NUMERIC=C sort -t $'\t' -k3,3 -rn | head -n 5 | proc_table
-    top_mem="$(printf '%s\n' "$list" | LC_NUMERIC=C sort -t $'\t' -k5,5 -rn | head -n 1 || true)"
+    printf '%s\n' "$top_cpu_rows" | proc_table
     if [[ -n "$top_mem" ]]; then
       IFS=$'\t' read -r _ _ _ _ top_mem_rss _ _ top_mem_name <<< "$top_mem"
       viz_kv "Top memory" "$(admin_cut "$top_mem_name" 32) ($(admin_human_kb "${top_mem_rss:-0}"))"
     fi
 
-    # 4. Users summary
     viz_section "Users"
     viz_kv "People accounts" "$people (including root)"
     viz_kv "Logged in now" "$logged"
     viz_kv "Administrators" "${admins:-none}"
 
-    # 5. Backups summary
     viz_section "Backups"
     viz_kv "Backups" "$count in $OSBUDDY_BACKUP_DIR"
     if (( count > 0 )); then
@@ -153,7 +176,6 @@ EOF
     fi
     viz_kv "Schedules" "$schedules"
 
-    # 6. Unified verdict
     viz_section "Verdict"
     rc=0
     health_issues || rc=$?
@@ -175,6 +197,87 @@ EOF
       "$ADMIN_WARN") viz_badge warn "Some things need attention soon" ;;
       *)             viz_badge crit "Something needs attention now" ;;
     esac
+    return "$status"
+  }
+
+  admin_cmd_status() {
+    local brief=0 watch=0 interval=5 count=0 i=0 iter=0 status=0 arg next
+    local -a args=("$@")
+    while (( i < ${#args[@]} )); do
+      arg="${args[i]}"
+      case "$arg" in
+        -h|--help)
+          status_usage
+          return 0
+          ;;
+        -b|--brief)
+          brief=1
+          ;;
+        -w|--watch)
+          watch=1
+          next="${args[i+1]:-}"
+          if [[ -n "$next" && "$next" != -* ]]; then
+            admin_is_uint "$next" && (( next > 0 )) || {
+              admin_error "--watch interval must be a positive integer: $next"
+              return "$ADMIN_USAGE"
+            }
+            interval="$next"
+            i=$(( i + 1 ))
+          fi
+          ;;
+        --watch=*)
+          watch=1
+          next="${arg#--watch=}"
+          admin_is_uint "$next" && (( next > 0 )) || {
+            admin_error "--watch interval must be a positive integer: $next"
+            return "$ADMIN_USAGE"
+          }
+          interval="$next"
+          ;;
+        -c|--count)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--count requires a number"; return "$ADMIN_USAGE"; }
+          next="${args[i]}"
+          admin_is_uint "$next" && (( next > 0 )) || {
+            admin_error "--count must be a positive integer: $next"
+            return "$ADMIN_USAGE"
+          }
+          count="$next"
+          ;;
+        --count=*)
+          next="${arg#--count=}"
+          admin_is_uint "$next" && (( next > 0 )) || {
+            admin_error "--count must be a positive integer: $next"
+            return "$ADMIN_USAGE"
+          }
+          count="$next"
+          ;;
+        *)
+          admin_error "unknown argument: $arg"
+          status_usage >&2
+          return "$ADMIN_USAGE"
+          ;;
+      esac
+      i=$(( i + 1 ))
+    done
+
+    if (( watch == 0 )); then
+      status_render_once "$brief"
+      return $?
+    fi
+
+    trap 'return 0' INT TERM
+    while true; do
+      (( iter > 0 )) && [[ -t 1 ]] && printf '\033[H\033[J'
+      status=0
+      status_render_once "$brief" || status=$?
+      iter=$(( iter + 1 ))
+      if (( count > 0 && iter >= count )); then
+        break
+      fi
+      sleep "$interval"
+    done
+    trap - INT TERM
     return "$status"
   }
 fi
