@@ -3,7 +3,7 @@
 # Works offline on Linux and macOS (POSIX/Bash compatible).
 #
 # Usage:
-#   backup.sh ACTION [ARGS...] [--exclude PATTERN] [--yes] [--dry-run] [-h|--help]
+#   backup.sh ACTION [ARGS...] [--tag NAME] [--keep N] [--exclude PATTERN] [--json] [--yes] [--dry-run] [-h|--help]
 
 set -u
 set -o pipefail
@@ -24,12 +24,13 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_BACKUP_LOADED:-}" ]]; then
 
   backup_usage() {
     cat <<EOF
-Usage: backup.sh ACTION ... [--exclude PATTERN] [--yes] [--dry-run]
+Usage: backup.sh ACTION ... [--tag NAME] [--keep N] [--exclude PATTERN] [--json] [--yes] [--dry-run]
 
-  create PATH [--exclude PAT]                archive PATH into the backup folder
-  list                                       backups, sizes, ages and schedules
+  create PATH [--tag NAME] [--exclude PAT]   archive PATH into the backup folder
+  list [--json]                              backups, sizes, ages and schedules
   contents FILE                              list entries inside a backup archive
-  verify [FILE]                              check checksums and archives (all by default)
+  verify [FILE] [--json]                     check checksums and archives (all by default)
+  prune [--keep N]                           remove old backups beyond N newest per name
   restore FILE [DEST]                        unpack into DEST (a new or empty folder)
   schedule PATH hourly|daily|weekly [HH:MM]  back up PATH with cron
   unschedule PATH                            remove that schedule
@@ -105,7 +106,11 @@ EOF
       return "$ADMIN_ERR"
     fi
 
-    name="$(backup_name "$abs")"
+    if [[ -n "${_BACKUP_CREATE_TAG:-}" ]]; then
+      name="$(backup_name "$_BACKUP_CREATE_TAG")"
+    else
+      name="$(backup_name "$abs")"
+    fi
     stamp="$(date '+%Y%m%d-%H%M%S')"
     file="$OSBUDDY_BACKUP_DIR/$name-$stamp.tar.gz"
 
@@ -208,25 +213,64 @@ EOF
   }
 
   backup_list() {
-    local f now newest=0 m total=0 kb n=0 check rows=""
-    viz_title "Backups"
-    viz_kv "Folder" "$OSBUDDY_BACKUP_DIR"
-    viz_kv "Keep" "$OSBUDDY_BACKUP_KEEP newest per name"
-
-    viz_section "Archives"
+    local f now newest=0 m total=0 kb n=0 check rows="" age_sec
+    local -a json_archives=() json_sched=()
     now="$(date +%s)"
     while IFS= read -r f; do
       [[ -n "$f" ]] || continue
       m="$(admin_mtime "$f")"
       kb="$(backup_kb "$f")"
+      age_sec=$(( now - m ))
       if [[ -f "$f.sha256" ]]; then check="saved"; else check="missing"; fi
-      rows+="$(basename "$f")"$'\t'"$(admin_format_epoch "$m")"$'\t'"$(admin_human_age $(( now - m )))"
+      rows+="$(basename "$f")"$'\t'"$(admin_format_epoch "$m")"$'\t'"$(admin_human_age "$age_sec")"
       rows+=$'\t'"$(admin_human_kb "$kb")"$'\t'"$check"$'\n'
+      json_archives+=("$(admin_json_object \
+        "$(admin_json_kv archive "$(basename "$f")")" \
+        "$(admin_json_kv created "$(admin_format_epoch "$m")")" \
+        "$(admin_json_kv age_seconds "$age_sec" num)" \
+        "$(admin_json_kv size_kb "$kb" num)" \
+        "$(admin_json_kv checksum "$check")")")
       (( m > newest )) && newest=$m
       total=$(( total + kb ))
       n=$(( n + 1 ))
     done < <(backup_files)
 
+    if (( ${ADMIN_JSON:-0} == 1 )); then
+      local sched_lines sl when folder newest_age=0
+      (( n > 0 )) && newest_age=$(( now - newest ))
+      sched_lines="$(backup_crontab_read | grep -F "$BACKUP_CRON_MARK" || true)"
+      while IFS=$'\t' read -r when folder; do
+        [[ -n "$when" ]] || continue
+        json_sched+=("$(admin_json_object \
+          "$(admin_json_kv when "$when")" \
+          "$(admin_json_kv folder "$folder")")")
+      done < <(printf '%s\n' "$sched_lines" | awk -v mark="$BACKUP_CRON_MARK" '
+        /./ {
+          if ($2 == "*")      when = sprintf("hourly at :%02d", $1)
+          else if ($5 == "0") when = sprintf("weekly (Sun) at %02d:%02d", $2, $1)
+          else                when = sprintf("daily at %02d:%02d", $2, $1)
+          i = index($0, mark); folder = substr($0, i + length(mark) + 1)
+          gsub(/\\/, "", folder)
+          print when "\t" folder
+        }' || true)
+      admin_json_object \
+        "$(admin_json_kv folder "$OSBUDDY_BACKUP_DIR")" \
+        "$(admin_json_kv keep "$OSBUDDY_BACKUP_KEEP" num)" \
+        "$(admin_json_kv count "$n" num)" \
+        "$(admin_json_kv total_kb "$total" num)" \
+        "$(admin_json_kv newest_age_seconds "$newest_age" num)" \
+        "$(admin_json_kv archives "$(admin_json_array ${json_archives[@]+"${json_archives[@]}"})" raw)" \
+        "$(admin_json_kv schedules "$(admin_json_array ${json_sched[@]+"${json_sched[@]}"})" raw)"
+      printf '\n'
+      (( n == 0 )) && return "$ADMIN_WARN"
+      return 0
+    fi
+
+    viz_title "Backups"
+    viz_kv "Folder" "$OSBUDDY_BACKUP_DIR"
+    viz_kv "Keep" "$OSBUDDY_BACKUP_KEEP newest per name"
+
+    viz_section "Archives"
     if (( n > 0 )); then
       printf 'Archive\tCreated\tAge\tSize\tChecksum\n%s' "$rows" | viz_table
     else
@@ -267,8 +311,8 @@ EOF
   # ---- verify ----
 
   backup_verify() {
-    local target="${1:-}" f saved real sum arch status="$ADMIN_OK"
-    local -a files=()
+    local target="${1:-}" f saved real sum arch status="$ADMIN_OK" st_word overall="ok"
+    local -a files=() json_items=()
     if [[ -n "$target" ]]; then
       f="$(backup_resolve_file "$target")" || { admin_error "no such backup: $target"; return "$ADMIN_ERR"; }
       files=("$f")
@@ -278,12 +322,52 @@ EOF
       done < <(backup_files)
     fi
 
-    viz_title "Verify backups"
     if (( ${#files[@]} == 0 )); then
+      if (( ${ADMIN_JSON:-0} == 1 )); then
+        admin_json_object \
+          "$(admin_json_kv status "warn")" \
+          "$(admin_json_kv archives "[]" raw)"
+        printf '\n'
+        return "$ADMIN_WARN"
+      fi
+      viz_title "Verify backups"
       viz_badge warn "no backups to verify"
       return "$ADMIN_WARN"
     fi
 
+    if (( ${ADMIN_JSON:-0} == 1 )); then
+      for f in "${files[@]}"; do
+        saved="$(awk '{ print $1 }' "$f.sha256" 2>/dev/null || true)"
+        real="$(admin_sha256 "$f")"
+        if [[ -z "$saved" ]]; then sum="missing"
+        elif [[ "$saved" == "$real" ]]; then sum="match"
+        else sum="different"; fi
+        if tar -tzf "$f" >/dev/null 2>&1; then arch="true"; else arch="false"; fi
+        if [[ "$sum" == different || "$arch" == false ]]; then
+          st_word="damaged"
+          status="$ADMIN_CRIT"
+        elif [[ "$sum" == missing ]]; then
+          st_word="unsure"
+          status="$(admin_worse "$status" "$ADMIN_WARN")"
+        else
+          st_word="ok"
+        fi
+        json_items+=("$(admin_json_object \
+          "$(admin_json_kv archive "$(basename "$f")")" \
+          "$(admin_json_kv checksum "$sum")" \
+          "$(admin_json_kv readable "$arch" bool)" \
+          "$(admin_json_kv status "$st_word")")")
+      done
+      (( status == ADMIN_WARN )) && overall="warn"
+      (( status == ADMIN_CRIT )) && overall="crit"
+      admin_json_object \
+        "$(admin_json_kv status "$overall")" \
+        "$(admin_json_kv archives "$(admin_json_array ${json_items[@]+"${json_items[@]}"})" raw)"
+      printf '\n'
+      return "$status"
+    fi
+
+    viz_title "Verify backups"
     {
       printf 'Archive\tChecksum\tArchive readable\tStatus\n'
       for f in "${files[@]}"; do
@@ -315,6 +399,63 @@ EOF
     done
     (( status == ADMIN_OK )) && viz_badge ok "all ${#files[@]} backup(s) are intact"
     return "$status"
+  }
+
+  # ---- prune ----
+  # Args: $1=keep (default OSBUDDY_BACKUP_KEEP), $2=approved (0|1, optional)
+  backup_prune() {
+    local keep="${1:-$OSBUDDY_BACKUP_KEEP}" approved="${2:-${ADMIN_YES:-0}}" old removed=0
+    local -a candidates=()
+    admin_is_uint "$keep" && (( keep > 0 )) || {
+      admin_error "--keep must be a positive integer: $keep"
+      return "$ADMIN_USAGE"
+    }
+
+    while IFS= read -r old; do
+      [[ -n "$old" ]] && candidates+=("$old")
+    done < <(backup_files | awk -v k="$keep" '
+      {
+        n = split($0, parts, "/")
+        base = parts[n]
+        if (match(base, /-[0-9]{8}-[0-9]{6}\.tar\.gz$/)) {
+          prefix = substr(base, 1, RSTART - 1)
+          cnt[prefix]++
+          files[prefix, cnt[prefix]] = $0
+          if (!(prefix in seen)) { seen[prefix] = 1; order[++p] = prefix }
+        }
+      }
+      END {
+        for (i = 1; i <= p; i++) {
+          pref = order[i]
+          for (j = 1; j <= cnt[pref] - k; j++) {
+            print files[pref, j]
+          }
+        }
+      }' || true)
+
+    viz_title "Prune backups (keep $keep per name)"
+    if (( ${#candidates[@]} == 0 )); then
+      viz_badge ok "nothing to prune"
+      return 0
+    fi
+
+    for old in "${candidates[@]}"; do
+      printf '  %s\n' "$(basename "$old")"
+    done
+    if [[ "${ADMIN_DRY_RUN:-0}" == 1 ]]; then
+      viz_badge info "dry run: ${#candidates[@]} backup(s) would be removed"
+      return 0
+    fi
+    admin_confirm "Remove ${#candidates[@]} old backup(s)?" "$approved" || {
+      viz_badge info "cancelled, nothing was changed"
+      return "$ADMIN_ERR"
+    }
+
+    for old in "${candidates[@]}"; do
+      rm -f "$old" "$old.sha256" && removed=$(( removed + 1 ))
+    done
+    viz_badge ok "removed $removed old backup(s)"
+    return 0
   }
 
   # ---- restore ----
@@ -423,12 +564,17 @@ EOF
   }
 
   admin_cmd_backup() {
-    local approved="${ADMIN_YES:-0}" i=0 arg
+    local approved="${ADMIN_YES:-0}" i=0 arg keep_val="$OSBUDDY_BACKUP_KEEP"
     local -a pos=() excludes=() args=("$@")
+    _BACKUP_CREATE_TAG=""
 
     while (( i < ${#args[@]} )); do
       arg="${args[i]}"
       case "$arg" in
+        -h|--help)
+          backup_usage
+          return 0
+          ;;
         --exclude)
           i=$(( i + 1 ))
           (( i < ${#args[@]} )) || { admin_error "--exclude requires a pattern"; return "$ADMIN_USAGE"; }
@@ -436,6 +582,22 @@ EOF
           ;;
         --exclude=*)
           excludes+=("${arg#--exclude=}")
+          ;;
+        --tag)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--tag requires a name"; return "$ADMIN_USAGE"; }
+          _BACKUP_CREATE_TAG="${args[i]}"
+          ;;
+        --tag=*)
+          _BACKUP_CREATE_TAG="${arg#--tag=}"
+          ;;
+        --keep)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--keep requires a number"; return "$ADMIN_USAGE"; }
+          keep_val="${args[i]}"
+          ;;
+        --keep=*)
+          keep_val="${arg#--keep=}"
           ;;
         *)
           pos+=("$arg")
@@ -449,10 +611,10 @@ EOF
       list|"")      backup_list ;;
       contents)     backup_contents "${pos[1]:-}" ;;
       verify)       backup_verify "${pos[1]:-}" ;;
+      prune)        backup_prune "$keep_val" "$approved" ;;
       restore)      backup_restore "${pos[1]:-}" "${pos[2]:-}" "$approved" ;;
       schedule)     backup_schedule "${pos[1]:-}" "${pos[2]:-}" "${pos[3]:-}" "$approved" ;;
       unschedule)   backup_unschedule "${pos[1]:-}" "$approved" ;;
-      -h|--help)    backup_usage ;;
       *)            admin_error "unknown backup action: ${pos[0]}"; backup_usage >&2; return "$ADMIN_USAGE" ;;
     esac
   }
