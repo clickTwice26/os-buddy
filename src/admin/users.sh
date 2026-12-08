@@ -3,7 +3,7 @@
 # Works offline on Linux (standard + BusyBox/Alpine) and macOS.
 #
 # Usage:
-#   users.sh [add NAME [--admin] | lock NAME | unlock NAME | delete NAME] [--yes] [--dry-run] [-h|--help]
+#   users.sh [add NAME [--admin] [--shell PATH] | lock NAME | unlock NAME | delete NAME] [--yes] [--dry-run] [-h|--help]
 
 set -u
 set -o pipefail
@@ -17,10 +17,10 @@ if [[ -z "${_OSBUDDY_SRC_ADMIN_USERS_LOADED:-}" ]]; then
 
   users_usage() {
     cat <<'EOF'
-Usage: users.sh [ACTION NAME] [--admin] [--yes] [--dry-run]
+Usage: users.sh [ACTION NAME] [--admin] [--shell PATH] [--yes] [--dry-run]
 
   (nothing)       people accounts, administrators, who is logged in
-  add NAME        create an account with a home folder (--admin: make it an admin)
+  add NAME        create an account with a home folder (--admin, --shell PATH)
   lock NAME       block logins for the account (files are kept)
   unlock NAME     allow logins again
   delete NAME     remove the account; the home folder is KEPT
@@ -44,8 +44,8 @@ EOF
   users_all() {
     local u uid
     if [[ "$(admin_os_type)" == Darwin ]]; then
-      dscl . -list /Users UniqueID | while read -r u uid; do
-        [[ "$u" == _* ]] && continue
+      dscl . -list /Users UniqueID 2>/dev/null | while read -r u uid; do
+        [[ -n "$u" && "$u" != _* ]] || continue
         printf '%s\t%s\t%s\t%s\n' "$u" "$uid" \
           "$(dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null | awk '{ print $2 }')" \
           "$(dscl . -read "/Users/$u" UserShell 2>/dev/null | awk '{ print $2 }')"
@@ -74,6 +74,25 @@ EOF
 
   users_exists() {
     id "$1" >/dev/null 2>&1
+  }
+
+  # Best-effort check whether an account is locked (returns 0 if locked, 1 otherwise).
+  users_is_locked() {
+    local name="$1" state auth
+    if [[ "$(admin_os_type)" == Darwin ]]; then
+      auth="$(dscl . -read "/Users/$name" AuthenticationAuthority 2>/dev/null || true)"
+      [[ "$auth" == *DisabledUser* ]] && return 0
+      return 1
+    fi
+    if command -v passwd >/dev/null 2>&1; then
+      state="$(passwd -S "$name" 2>/dev/null | awk '{ print $2 }' || true)"
+      [[ "$state" == L || "$state" == LK ]] && return 0
+    fi
+    if [[ -r /etc/shadow ]]; then
+      state="$(awk -F: -v u="$name" '$1 == u { print substr($2, 1, 1); exit }' /etc/shadow 2>/dev/null || true)"
+      [[ "$state" == "!" ]] && return 0
+    fi
+    return 1
   }
 
   USERS_SUDO=()
@@ -111,15 +130,18 @@ EOF
   }
 
   users_overview() {
-    local name uid home shell admins status rows=""
+    local name uid home shell admins admin_line status rows=""
     admins="$(users_admins)"
-    viz_title "Users"
+    admin_line="$(printf '%s' "$admins" | tr '\n' ' ')"
+    admin_line="${admin_line% }"
 
+    viz_title "Users"
     viz_section "Accounts for people"
     while IFS=$'\t' read -r name uid home shell; do
       [[ -n "$name" ]] || continue
       status="active"
       [[ "$shell" == */nologin || "$shell" == */false ]] && status="no login"
+      users_is_locked "$name" && status="$status, ${VIZ_RED}locked${VIZ_RESET}"
       grep -qx "$name" <<< "$admins" && status="$status, ${VIZ_YELLOW}admin${VIZ_RESET}"
       (( uid == 0 )) && status="${VIZ_YELLOW}superuser${VIZ_RESET}"
       [[ "$name" == "$(id -un)" ]] && name="$name (you)"
@@ -127,7 +149,7 @@ EOF
     done < <(users_people)
     printf 'User\tUID\tHome\tShell\tStatus\n%s' "$rows" | viz_table
     viz_kv "All accounts" "$(users_all | grep -c . || true) (including system accounts)"
-    viz_kv "Administrators" "$(printf '%s' "$admins" | tr '\n' ' ')"
+    viz_kv "Administrators" "${admin_line:-none}"
 
     viz_section "Logged in now"
     users_who_table
@@ -164,13 +186,27 @@ EOF
     return 0
   }
 
+  users_check_shell() {
+    local shell="$1"
+    [[ "$shell" == /* && -x "$shell" ]] || {
+      admin_error "invalid login shell (must be an executable absolute path): $shell"
+      return "$ADMIN_USAGE"
+    }
+    if [[ -r /etc/shells ]] && ! grep -qxF "$shell" /etc/shells; then
+      admin_error "shell '$shell' is not listed in /etc/shells"
+      return "$ADMIN_USAGE"
+    fi
+    return 0
+  }
+
   # ---- state-changing operations ----
 
-  # Args: $1=name, $2=is_admin (0|1), $3=approved (0|1, optional)
+  # Args: $1=name, $2=is_admin (0|1), $3=approved (0|1, optional), $4=shell (optional)
   users_add() {
-    local name="${1:-}" is_admin="${2:-0}" approved="${3:-${ADMIN_YES:-0}}"
+    local name="${1:-}" is_admin="${2:-0}" approved="${3:-${ADMIN_YES:-0}}" shell="${4:-}"
     local -a cmd
     users_check "$name" new || return $?
+    [[ -n "$shell" ]] && { users_check_shell "$shell" || return $?; }
     users_set_sudo
     viz_title "Add user $name"
 
@@ -178,16 +214,20 @@ EOF
       cmd=(${USERS_SUDO[@]+"${USERS_SUDO[@]}"} sysadminctl -addUser "$name" -fullName "$name" -password -)
       [[ "$is_admin" == 1 ]] && cmd+=(-admin)
       admin_exec "Create the account (you will type its password)" --approved "$approved" "${cmd[@]}" || return "$ADMIN_ERR"
+      if [[ -n "$shell" ]]; then
+        admin_exec "Set login shell to $shell" --approved "$approved" \
+          ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} dscl . -create "/Users/$name" UserShell "$shell" || return "$ADMIN_ERR"
+      fi
     elif command -v useradd >/dev/null 2>&1; then
       admin_exec "Create the account with a home folder" --approved "$approved" \
-        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} useradd -m -s /bin/bash "$name" || return "$ADMIN_ERR"
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} useradd -m -s "${shell:-/bin/bash}" "$name" || return "$ADMIN_ERR"
       if [[ "$is_admin" == 1 ]]; then
         admin_exec "Make it an administrator" --approved "$approved" \
           ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} usermod -aG "$(users_admin_group)" "$name" || return "$ADMIN_ERR"
       fi
     else
       admin_exec "Create the account with a home folder" --approved "$approved" \
-        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} adduser -D -s /bin/sh "$name" || return "$ADMIN_ERR"
+        ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} adduser -D -s "${shell:-/bin/sh}" "$name" || return "$ADMIN_ERR"
       if [[ "$is_admin" == 1 ]]; then
         admin_exec "Make it an administrator" --approved "$approved" \
           ${USERS_SUDO[@]+"${USERS_SUDO[@]}"} addgroup "$name" "$(users_admin_group)" || return "$ADMIN_ERR"
@@ -264,7 +304,7 @@ EOF
 
   # Args: $1=name, $2=approved (0|1, optional)
   users_delete() {
-    local name="${1:-}" approved="${2:-${ADMIN_YES:-0}}" home
+    local name="${1:-}" approved="${2:-${ADMIN_YES:-0}}" home active_procs
     users_check "$name" existing || return $?
     users_set_sudo
     home="$(users_all | awk -F'\t' -v n="$name" '$1 == n { print $3 }')"
@@ -272,6 +312,11 @@ EOF
     viz_kv "Home folder" "${home:--} (kept)"
     if who 2>/dev/null | awk '{ print $1 }' | grep -qx "$name"; then
       admin_error "$name is logged in right now; log them out first"
+      return "$ADMIN_ERR"
+    fi
+    active_procs="$(ps -u "$name" -o pid= 2>/dev/null | grep -c . || true)"
+    if (( active_procs > 0 )); then
+      admin_error "$name still owns $active_procs running process(es); stop them first"
       return "$ADMIN_ERR"
     fi
 
@@ -291,23 +336,45 @@ EOF
   }
 
   admin_cmd_users() {
-    local is_admin=0 approved="${ADMIN_YES:-0}" arg
-    local -a pos=()
-    for arg in "$@"; do
-      if [[ "$arg" == --admin ]]; then
-        is_admin=1
-      else
-        pos+=("$arg")
-      fi
+    local is_admin=0 approved="${ADMIN_YES:-0}" shell="" i=0 arg
+    local -a pos=() args=("$@")
+
+    while (( i < ${#args[@]} )); do
+      arg="${args[i]}"
+      case "$arg" in
+        -h|--help)
+          users_usage
+          return 0
+          ;;
+        --admin)
+          is_admin=1
+          ;;
+        --shell)
+          i=$(( i + 1 ))
+          (( i < ${#args[@]} )) || { admin_error "--shell requires a path"; return "$ADMIN_USAGE"; }
+          shell="${args[i]}"
+          ;;
+        --shell=*)
+          shell="${arg#--shell=}"
+          ;;
+        -*)
+          admin_error "unknown option: $arg"
+          users_usage >&2
+          return "$ADMIN_USAGE"
+          ;;
+        *)
+          pos+=("$arg")
+          ;;
+      esac
+      i=$(( i + 1 ))
     done
 
     case "${pos[0]:-}" in
       "")        users_overview ;;
-      add)       users_add "${pos[1]:-}" "$is_admin" "$approved" ;;
+      add)       users_add "${pos[1]:-}" "$is_admin" "$approved" "$shell" ;;
       lock)      users_lock "${pos[1]:-}" lock "$approved" ;;
       unlock)    users_lock "${pos[1]:-}" unlock "$approved" ;;
       delete)    users_delete "${pos[1]:-}" "$approved" ;;
-      -h|--help) users_usage ;;
       *)         admin_error "unknown users action: ${pos[0]}"; users_usage >&2; return "$ADMIN_USAGE" ;;
     esac
   }
