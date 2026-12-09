@@ -126,6 +126,8 @@ os-buddy/
 │   ├── test_agent.sh
 │   ├── test_status.sh, test_health.sh, test_disk.sh, test_proc.sh,
 │   │   test_backup.sh, test_users.sh
+│   ├── coverage.sh           # approximate Bash source-line coverage
+│   ├── test_config.sh        # config precedence and validation tests
 │   └── fixtures/
 │       └── gemini/           # scripted API responses replayed by tests
 ├── docs/
@@ -187,6 +189,7 @@ From then on, `git commit` is refused if a staged file contains a Gemini/Google 
 
 - [docs/design.md](docs/design.md): full design (PEAS: performance, environment, actuators, sensors, agent loop, safety policy).
 - [docs/limitations.md](docs/limitations.md): known gaps in the MVP and ideas for future work.
+- [docs/testing.md](docs/testing.md): test suite, coverage, fixtures, CI, and contribution workflow.
 - [CHANGELOG.md](CHANGELOG.md): changes per version.
 
 ## License

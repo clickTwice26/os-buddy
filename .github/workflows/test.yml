@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
     name: macOS ${{ matrix.os }}
@@ -82,9 +86,23 @@ jobs:
               case "$rc" in 0|4|5) ;; *) echo "os-buddy $cmd failed ($rc)"; exit 1 ;; esac
             done'
 
-  lint:
+  coverage:
+    name: Approximate Bash coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq jq curl
+      - name: Run tests with coverage report
+        run: bash tests/coverage.sh
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install ShellCheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: ShellCheck
-        run: shellcheck bin/os-buddy lib/*.sh lib/*/*.sh install.sh tests/*.sh tests/fixtures/fake-curl.sh
+        run: shellcheck bin/os-buddy lib/**/*.sh lib/*.sh src/**/*.sh install.sh tests/*.sh tests/fixtures/fake-curl.sh

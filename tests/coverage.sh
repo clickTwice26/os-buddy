@@ -8,15 +8,14 @@ cd "$ROOT" || exit 1
 
 export LC_ALL=C NO_COLOR=1
 TRACE="$(mktemp "${TMPDIR:-/tmp}/os-buddy-coverage.XXXXXX")"
-trap 'rm -f "$TRACE"' EXIT
+TEST_OUTPUT="$(mktemp "${TMPDIR:-/tmp}/os-buddy-test-output.XXXXXX")"
+trap 'rm -f "$TRACE" "$TEST_OUTPUT"' EXIT
 
-bash tests/run.sh >/tmp/os-buddy-test-output 2>&1 || {
-  cat /tmp/os-buddy-test-output
-  rm -f /tmp/os-buddy-test-output
+bash tests/run.sh >"$TEST_OUTPUT" 2>&1 || {
+  cat "$TEST_OUTPUT"
   exit 1
 }
-cat /tmp/os-buddy-test-output
-rm -f /tmp/os-buddy-test-output
+cat "$TEST_OUTPUT"
 
 for test_file in tests/test_*.sh; do
   PS4='+${BASH_SOURCE}:${LINENO}: ' BASH_XTRACEFD=3 \
@@ -43,7 +42,7 @@ while IFS= read -r source_file; do
     "${source_file#$ROOT/}" "$percent" "$covered_lines" "$candidate_lines"
   covered_total=$(( covered_total + covered_lines ))
   candidate_total=$(( candidate_total + candidate_lines ))
-done < <(printf '%s\n' "$ROOT/bin/os-buddy" "$ROOT"/lib/*.sh)
+done < <(find "$ROOT/bin/os-buddy" "$ROOT/lib" "$ROOT/src" -type f -name '*.sh' -print | sort)
 
 total_percent=$(awk -v c="$covered_total" -v t="$candidate_total" 'BEGIN { printf "%.1f", t ? (c/t)*100 : 100 }')
 printf '\nOverall candidate coverage: %s%% (%s/%s)\n' "$total_percent" "$covered_total" "$candidate_total"

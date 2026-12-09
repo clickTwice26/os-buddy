@@ -1,25 +1,50 @@
 # Testing and Coverage
 
-## Run the test suite
+## Run the suite
 
 ```bash
+make test
+# or
 bash tests/run.sh
 ```
 
-The suite runs entirely offline. Gemini API calls are replaced by fixtures under `tests/fixtures/gemini/`.
+The suite is offline: Gemini API calls are replayed from `tests/fixtures/gemini/`, and no API key or network access is required.
 
-The current suite contains **257 assertions** and reports **100% passing assertions** when run with the repository test runner.
+## Add a test
 
-## Approximate Bash line coverage
+1. Create `tests/test_<feature>.sh` or extend the matching existing file.
+2. Source `tests/helpers.sh` and call `load_libs()` when testing functions directly.
+3. Use `assert_eq`, `assert_contains`, and `assert_not_contains`.
+4. Keep temporary files under `TEST_TMP`; the shared helper removes them after the test file exits.
+5. Never call real destructive commands or the real Gemini API.
+6. Run `bash tests/run.sh` and `make lint` before opening a pull request.
+
+## Coverage
 
 ```bash
 bash tests/coverage.sh
 ```
 
-This coverage runner uses Bash `xtrace` and requires no third-party coverage package. It reports line coverage for `bin/os-buddy` and `lib/*.sh`; comments and blank lines are excluded from the candidate count.
+The coverage script uses Bash `xtrace` and reports approximate source-line coverage for `bin/`, `lib/`, and `src/`. Blank lines and comment-only lines are excluded from candidate lines. This metric is not branch coverage and may not represent every runtime platform.
 
-This value is an approximate source-line metric, not a formal branch or mutation coverage guarantee. It should not be presented as 100% until a dedicated coverage tool such as `kcov` is integrated and the report reaches 100%.
+A dedicated tool such as `kcov` should be integrated before publishing coverage as a formal 100% guarantee.
+
+## CI expectations
+
+Pull requests and pushes run:
+
+- the offline suite on supported Linux and macOS environments;
+- ShellCheck for scripts and test files;
+- coverage generation on Ubuntu;
+- real `health` and `disk` report smoke checks where the environment permits them.
 
 ## Test environment
 
-The shared test helper disables ANSI colors and sets `LC_ALL=C` so output assertions remain deterministic across terminals and CI runners.
+Tests set `LC_ALL=C` and `NO_COLOR=1` to keep assertions deterministic. The suite also skips or isolates environment-dependent behavior through fixtures and temporary directories.
+
+## Troubleshooting
+
+- Run only one file while debugging: `bash tests/test_<feature>.sh`
+- Reproduce CI locale/color differences by exporting `LC_ALL=C NO_COLOR=1`.
+- Use `OSBUDDY_TEST_REAL_USERS=1` only in disposable containers for real user-management tests.
+- If a test fails, treat application source changes as a separate teammate-owned task; testing changes should document the failure and add a deterministic regression test.
