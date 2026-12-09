@@ -303,24 +303,13 @@ The ready-made tools have their own guard rails. They refuse dangerous requests 
 
 ## How it works (the big picture)
 
-```mermaid
-flowchart LR
-    You(["You"]) -->|"a command or a request in English"| CLI["os-buddy"]
-
-    CLI -->|"report commands<br/>(status, disk, health, ...)"| Reports["Ready-made reports<br/>no AI, no key"]
-    Reports --> System[("Your computer")]
-
-    CLI -->|"a task in plain English"| Agent["AI assistant"]
-    Agent <-->|"asks what to do next"| Gemini["Google Gemini"]
-    Agent -->|"proposes an action"| Guard{"Safety guard"}
-    Guard -->|"safe, look-only"| System
-    Guard -->|"changes something"| Ask["You approve?"]
-    Ask -->|"yes"| System
-    Ask -->|"no"| Agent
-    Guard -->|"dangerous"| Blocked["Blocked, never runs"]
-    System -->|"results"| Agent
-    Agent -->|"explains in plain words"| You
-```
+<div align="center">
+  <a href="docs/images/how-it-works.svg">
+    <img src="docs/images/how-it-works.png" alt="Diagram: you give os-buddy a command or request; reports run directly, while the AI assistant's every action passes the safety guard, which allows, asks you, or blocks it" width="1000">
+  </a>
+  <br>
+  <sub>Click the diagram to open it full size.</sub>
+</div>
 
 **In plain words:** you ask, os-buddy either runs a ready-made report or asks the AI to plan. Every step the AI wants to take passes through the safety guard before touching your machine. The results flow back so the AI can decide the next step, and finally explain what happened.
 

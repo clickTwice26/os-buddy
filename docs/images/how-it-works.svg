@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1620 780" width="1620" height="780" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#15803d"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+
+  <rect width="1620" height="780" fill="#ffffff"/>
+  <text x="810" y="52" text-anchor="middle" font-size="30" font-weight="700" fill="#0f172a">How os-buddy works</text>
+  <text x="810" y="82" text-anchor="middle" font-size="16" fill="#64748b">Every step the AI wants to take must pass the safety guard before it touches your computer</text>
+
+  <!-- ===== arrows (drawn first so boxes sit on top) ===== -->
+  <g fill="none" stroke="#475569" stroke-width="2.5">
+    <!-- You -> os-buddy -->
+    <path d="M150,415 H340" marker-end="url(#a)"/>
+    <!-- os-buddy -> reports -->
+    <path d="M420,380 V175 H620" marker-end="url(#a)"/>
+    <!-- os-buddy -> AI -->
+    <path d="M500,415 H620" marker-end="url(#a)"/>
+    <!-- AI <-> Gemini -->
+    <path d="M735,450 V640" marker-start="url(#a)" marker-end="url(#a)"/>
+    <!-- AI -> guard -->
+    <path d="M850,415 H970" marker-end="url(#a)"/>
+    <!-- reports -> computer -->
+    <path d="M850,150 H1360" marker-end="url(#a)"/>
+    <!-- guard -> approve -->
+    <path d="M1230,415 H1360" stroke="#b45309" marker-end="url(#a)"/>
+    <!-- approve: no -> back to AI -->
+    <path d="M1460,450 V545 H800 V450" stroke="#b45309" stroke-dasharray="8 6" marker-end="url(#a)"/>
+    <!-- results back to AI -->
+    <path d="M1400,220 V300 H735 V380" stroke-dasharray="8 6" marker-end="url(#a)"/>
+    <!-- final answer back to you -->
+    <path d="M640,450 V610 H95 V450" stroke="#2563eb" marker-end="url(#a)"/>
+  </g>
+  <!-- safe: guard -> computer -->
+  <path d="M1100,335 V200 H1360" fill="none" stroke="#15803d" stroke-width="2.5" marker-end="url(#g)"/>
+  <!-- approve: yes -> computer -->
+  <path d="M1460,380 V220" fill="none" stroke="#15803d" stroke-width="2.5" marker-end="url(#g)"/>
+  <!-- guard -> blocked -->
+  <path d="M1100,495 V640" fill="none" stroke="#b91c1c" stroke-width="2.5" marker-end="url(#r)"/>
+
+  <!-- ===== arrow labels ===== -->
+  <g font-size="14" fill="#334155" text-anchor="middle">
+    <text x="245" y="381">a command or a request</text>
+    <text x="245" y="399">in plain English</text>
+    <text x="520" y="163">report commands</text>
+    <text x="560" y="399">a task</text>
+    <text x="752" y="600" text-anchor="start">asks what to do next</text>
+    <text x="910" y="381">proposes</text>
+    <text x="910" y="399">an action</text>
+    <text x="1105" y="140">runs a report</text>
+    <text x="1180" y="220" fill="#15803d">safe, look-only</text>
+    <text x="1295" y="381" fill="#b45309">changes</text>
+    <text x="1295" y="399" fill="#b45309">something</text>
+    <text x="1478" y="305" fill="#15803d" text-anchor="start" font-weight="700">yes</text>
+    <text x="1310" y="533" fill="#b45309">no: the AI tries another way</text>
+    <text x="1118" y="580" fill="#b91c1c" text-anchor="start" font-weight="700">dangerous</text>
+    <text x="900" y="290" fill="#334155">results come back</text>
+    <text x="370" y="598" fill="#2563eb" font-weight="700">explains what happened in plain words</text>
+  </g>
+
+  <!-- ===== boxes ===== -->
+  <!-- You -->
+  <rect x="40" y="380" width="110" height="70" rx="35" fill="#e0e7ff" stroke="#4f46e5" stroke-width="2.5"/>
+  <text x="95" y="423" text-anchor="middle" font-size="20" font-weight="700" fill="#312e81">You</text>
+
+  <!-- os-buddy -->
+  <rect x="340" y="380" width="160" height="70" rx="12" fill="#f1f5f9" stroke="#475569" stroke-width="2.5"/>
+  <text x="420" y="423" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">os-buddy</text>
+
+  <!-- Reports -->
+  <rect x="620" y="130" width="230" height="90" rx="12" fill="#dcfce7" stroke="#15803d" stroke-width="2.5"/>
+  <text x="735" y="168" text-anchor="middle" font-size="18" font-weight="700" fill="#14532d">Ready-made reports</text>
+  <text x="735" y="194" text-anchor="middle" font-size="14" fill="#166534">status, disk, health, backup...</text>
+  <text x="735" y="212" text-anchor="middle" font-size="13" fill="#166534">no AI, no API key</text>
+
+  <!-- AI assistant -->
+  <rect x="620" y="380" width="230" height="70" rx="12" fill="#e0f2fe" stroke="#0369a1" stroke-width="2.5"/>
+  <text x="735" y="421" text-anchor="middle" font-size="20" font-weight="700" fill="#0c4a6e">AI assistant</text>
+  <text x="735" y="440" text-anchor="middle" font-size="13" fill="#075985">plans and runs the steps</text>
+
+  <!-- Gemini -->
+  <rect x="620" y="640" width="230" height="70" rx="12" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2.5"/>
+  <text x="735" y="681" text-anchor="middle" font-size="20" font-weight="700" fill="#581c87">Google Gemini</text>
+  <text x="735" y="700" text-anchor="middle" font-size="13" fill="#6b21a8">the AI model (internet)</text>
+
+  <!-- Safety guard -->
+  <polygon points="970,415 1100,335 1230,415 1100,495" fill="#fef3c7" stroke="#b45309" stroke-width="3"/>
+  <text x="1100" y="412" text-anchor="middle" font-size="19" font-weight="700" fill="#78350f">Safety guard</text>
+  <text x="1100" y="434" text-anchor="middle" font-size="13" fill="#92400e">fixed rules, not AI</text>
+
+  <!-- You approve -->
+  <rect x="1360" y="380" width="200" height="70" rx="12" fill="#fff7ed" stroke="#b45309" stroke-width="2.5"/>
+  <text x="1460" y="421" text-anchor="middle" font-size="20" font-weight="700" fill="#7c2d12">You approve?</text>
+  <text x="1460" y="440" text-anchor="middle" font-size="13" fill="#9a3412">[y] yes  [n] no</text>
+
+  <!-- Your computer (cylinder) -->
+  <path d="M1360,148 v54 a100,16 0 0 0 200,0 v-54" fill="#f1f5f9" stroke="#475569" stroke-width="2.5"/>
+  <ellipse cx="1460" cy="148" rx="100" ry="16" fill="#e2e8f0" stroke="#475569" stroke-width="2.5"/>
+  <text x="1460" y="188" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Your computer</text>
+
+  <!-- Blocked -->
+  <rect x="1000" y="640" width="200" height="70" rx="12" fill="#fee2e2" stroke="#b91c1c" stroke-width="2.5"/>
+  <text x="1100" y="681" text-anchor="middle" font-size="20" font-weight="700" fill="#7f1d1d">Blocked</text>
+  <text x="1100" y="700" text-anchor="middle" font-size="13" fill="#991b1b">never runs, even with --yes</text>
+
+  <!-- legend -->
+  <g font-size="14" fill="#334155">
+    <line x1="60" y1="735" x2="100" y2="735" stroke="#15803d" stroke-width="3"/><text x="110" y="740">allowed</text>
+    <line x1="210" y1="735" x2="250" y2="735" stroke="#b45309" stroke-width="3"/><text x="260" y="740">needs your approval</text>
+    <line x1="440" y1="735" x2="480" y2="735" stroke="#b91c1c" stroke-width="3"/><text x="490" y="740">blocked</text>
+    <line x1="590" y1="735" x2="630" y2="735" stroke="#475569" stroke-width="3" stroke-dasharray="8 6"/><text x="640" y="740">information flowing back</text>
+  </g>
+</svg>
