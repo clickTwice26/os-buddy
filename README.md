@@ -25,6 +25,8 @@ echo 'GEMINI_API_KEY=your-key' > .env && chmod 600 .env   # .env is git-ignored
 ./bin/os-buddy                       # chat mode
 bash tests/run.sh                    # offline tests (or: make test)
 bash tests/coverage.sh               # test pass status plus approximate Bash line coverage
+bash tests/test_isolation.sh          # environment and platform isolation checks
+bash tests/test_fixture_contract.sh   # Gemini fixture naming and JSON validation
 ```
 
 The key is read from the first of these that exists: the `GEMINI_API_KEY` environment variable, `.env` in the project folder, `~/.config/os-buddy/config`.
