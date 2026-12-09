@@ -8,7 +8,7 @@ OS-Buddy places a deterministic, fail-closed Bash security layer between the AI 
 |---|---|
 | `src/security/gate.sh` | Unified middleware (`security_run_tool`, `security_gate_tool`, `security_sanitize_tool_result`, `security_self_check`) loading the full security stack |
 | `src/security/cli.sh` | Operator CLI and sourceable `security_cli` entrypoint (`check`, `self-check`, `audit`, `redact`) |
-| `src/security/policy.sh` | Command/action classifier (`check_safety`) returning `ALLOW`, `ASK`, or `BLOCK` |
+| `src/security/policy.sh` | Command/action classifier (`check_safety`, `policy_list_rules`) returning `ALLOW`, `ASK`, or `BLOCK` |
 | `src/security/approval.sh` | Interactive `[y/N]` user prompt, session allowlist, and `authorize_action` execution gate |
 | `src/security/audit.sh` | Owner-only (`0600`) UTC audit logger (`audit_log_event`, `audit_summary`, `audit_filter`, `audit_rotate`) with symlink & log-injection protection |
 | `src/security/redact.sh` | Secret scrubber (`redact_secrets`, `redact_file`) for keys, tokens, and PEM blocks |
@@ -74,6 +74,7 @@ Exit codes returned by `authorize_action`:
 | `OSBUDDY_AUDIT_KEEP` | `3` | Number of rotated audit log backups (`.1` .. `.N`) to retain |
 | `OSBUDDY_REDACT_OUTPUT` | `1` | Set to `0` to disable automatic secret redaction in `security_sanitize_tool_result` |
 | `OSBUDDY_PROTECTED_PATHS` | `""` | Colon-separated list of extra file/directory paths whose writes are always `BLOCK`ed |
+| `OSBUDDY_BLOCK_PATTERNS` | `""` | Newline-separated list of extra regex patterns that are always `BLOCK`ed |
 | `OSBUDDY_SHOW_PREVIEW` | `1` | Set to `0` to suppress file content/diff previews before interactive `write_file`/`edit_file` prompts |
 
 ## Verification
@@ -90,6 +91,7 @@ Or inspect verdicts and audit summaries directly with the security CLI:
 ```bash
 bash src/security/cli.sh check --json --explain "ls -la"
 bash src/security/cli.sh self-check --json
+bash src/security/cli.sh rules --json
 bash src/security/cli.sh audit summary --json
 bash src/security/cli.sh audit filter --verdict BLOCK --limit 10
 ```

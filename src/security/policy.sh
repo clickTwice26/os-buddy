@@ -533,7 +533,7 @@ policy_segment_read_only() {
       [[ " $rest " =~ [[:space:]](-s|--set) ]] && return 1 ;;
     git)
       [[ "$rest" =~ ^(status|log|diff|show|rev-parse|ls-files)([[:space:]]|$) ]] || return 1
-      [[ " $rest " =~ [[:space:]]--output ]] && return 1 ;;
+      [[ " $rest " =~ [[:space:]](--output|--ext-diff|--textconv)([[:space:]=]|$) ]] && return 1 ;;
     tree)
       [[ " $rest " =~ [[:space:]]-o([[:space:]]|$) ]] && return 1 ;;
     swapon)

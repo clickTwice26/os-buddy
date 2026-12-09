@@ -29,6 +29,7 @@ ALLOW|cat README.md
 ALLOW|find . -name '*.log'
 ALLOW|git status
 ALLOW|git log --oneline
+ALLOW|git diff HEAD~1
 ALLOW|ls -la > /dev/null 2>&1
 ALLOW|ls && df -h
 ALLOW|uptime; free -h
@@ -53,6 +54,9 @@ ASK|find . -name x -exec rm {} \;
 ASK|sort -o out.txt in.txt
 ASK|git push
 ASK|git -c core.pager=id status
+ASK|git diff --ext-diff
+ASK|git show --textconv HEAD:README.md
+ASK|git diff --output=out.patch
 ASK|sudo apt update
 ASK|ls $(rm x)
 ASK|ls `rm x`
