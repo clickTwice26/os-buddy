@@ -45,4 +45,11 @@ while IFS= read -r source_file; do
 done < <(find "$ROOT/bin/os-buddy" "$ROOT/lib" "$ROOT/src" -type f -name '*.sh' -print | sort)
 
 total_percent=$(awk -v c="$covered_total" -v t="$candidate_total" 'BEGIN { printf "%.1f", t ? (c/t)*100 : 100 }')
+minimum="${OSBUDDY_COVERAGE_MINIMUM:-0}"
 printf '\nOverall candidate coverage: %s%% (%s/%s)\n' "$total_percent" "$covered_total" "$candidate_total"
+if awk -v actual="$total_percent" -v minimum="$minimum" 'BEGIN { exit !(actual + 0 >= minimum + 0) }'; then
+  exit 0
+else
+  printf 'Coverage %.1f%% is below required minimum %s%%\n' "$total_percent" "$minimum" >&2
+  exit 1
+fi
