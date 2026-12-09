@@ -3,8 +3,7 @@
 # Offline: the Gemini API is replaced by tests/fixtures/fake-curl.sh.
 # Usage: bash tests/run.sh   (or: make test)
 
-export LC_ALL=C
-export NO_COLOR=1
+set -Eeuo pipefail
 
 cd "$(dirname "$0")" || exit 1
 failed=0
@@ -12,7 +11,11 @@ failed=0
 for file in test_*.sh; do
   echo "== $file"
   # stdin from /dev/null: no human present, so nothing waits for a y/n answer.
-  bash "$file" < /dev/null || failed=$(( failed + 1 ))
+  env \
+    LC_ALL=C \
+    NO_COLOR=1 \
+    OSBUDDY_TEST_REAL_USERS="${OSBUDDY_TEST_REAL_USERS:-0}" \
+    bash "$file" < /dev/null || failed=$(( failed + 1 ))
 done
 
 echo

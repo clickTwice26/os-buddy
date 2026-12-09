@@ -36,4 +36,15 @@ gemini_build_request "$TEST_TMP/h.json" "$ROOT/share/system-prompt.txt" "$ROOT/s
 assert_eq "hi" "$(jq -r '.contents[0].parts[0].text' "$TEST_TMP/r.json")" "request contains the history"
 assert_eq 6 "$(jq '.tools[0].functionDeclarations | length' "$TEST_TMP/r.json")" "request declares 6 tools"
 
+use_scenario network-timeout
+OSBUDDY_RETRIES=3
+gemini_call "$TEST_TMP/req.json" "$TEST_TMP/timeout-resp.json" 2> /dev/null
+assert_eq 0 "$?" "network timeout 000 responses are retried"
+assert_eq 3 "$(cat "$FAKE_CURL_STATE/count")" "timeout scenario took 3 attempts"
+
+use_scenario malformed-response
+gemini_call "$TEST_TMP/req.json" "$TEST_TMP/malformed-resp.json" 2> /dev/null
+assert_eq 0 "$?" "malformed response HTTP 200 is recorded"
+assert_regex "$(cat "$TEST_TMP/malformed-resp.json")" 'not-valid-json' "malformed fixture is preserved for higher-level validation"
+
 finish

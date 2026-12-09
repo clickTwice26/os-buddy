@@ -33,6 +33,38 @@ assert_not_contains() {
   if [[ "$1" != *"$2"* ]]; then pass "$3"; else fail "$3" "[$2] should not appear"; fi
 }
 
+# assert_regex TEXT PATTERN NAME
+assert_regex() {
+  if [[ "$1" =~ $2 ]]; then pass "$3"; else fail "$3" "[$2] did not match: ${1:0:300}"; fi
+}
+
+# assert_not_regex TEXT PATTERN NAME
+assert_not_regex() {
+  if [[ ! "$1" =~ $2 ]]; then pass "$3"; else fail "$3" "[$2] unexpectedly matched: ${1:0:300}"; fi
+}
+
+# assert_rc EXPECTED ACTUAL NAME
+assert_rc() {
+  assert_eq "$1" "$2" "$3"
+}
+
+# assert_file_exists FILE NAME
+assert_file_exists() {
+  if [[ -f "$1" ]]; then pass "$2"; else fail "$2" "file not found: $1"; fi
+}
+
+# assert_file_missing FILE NAME
+assert_file_missing() {
+  if [[ ! -e "$1" ]]; then pass "$2"; else fail "$2" "unexpected file exists: $1"; fi
+}
+
+# assert_file_mode EXPECTED FILE NAME
+assert_file_mode() {
+  local mode
+  mode="$(stat -c '%a' "$2" 2>/dev/null || stat -f '%Lp' "$2" 2>/dev/null)"
+  assert_eq "$1" "$mode" "$3"
+}
+
 # Load the libraries into this shell, to test functions directly.
 load_libs() {
   OSBUDDY_SHARE="$ROOT/share"
@@ -46,7 +78,7 @@ load_libs() {
 # Sets OUT (stdout), ERR (stderr), CODE (exit code). STATE holds the fake-curl logs.
 run_scenario() {
   local scenario="$1"; shift
-  STATE="$TEST_TMP/state-$scenario-$RANDOM"
+  STATE="$TEST_TMP/state-$scenario"
   mkdir -p "$STATE"
   OUT="$(cd "$TEST_TMP" && env \
         GEMINI_API_KEY=test-key-123 \

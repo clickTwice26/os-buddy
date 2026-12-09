@@ -128,6 +128,7 @@ os-buddy/
 │   │   test_backup.sh, test_users.sh
 │   ├── coverage.sh           # approximate Bash source-line coverage
 │   ├── test_config.sh        # config precedence and validation tests
+│   ├── test_isolation.sh     # deterministic isolation and platform fixtures
 │   └── fixtures/
 │       └── gemini/           # scripted API responses replayed by tests
 ├── docs/
@@ -165,6 +166,7 @@ os-buddy/
 | `tests/fixtures/gemini/` | Performance | Fake Gemini responses, so tests need no network or API key |
 | `docs/design.md` | Documentation | Full PEAS design |
 | `docs/limitations.md` | Documentation | Known MVP gaps and future work |
+| `docs/testing.md` | Documentation | test suite, coverage, fixtures, CI, and contribution workflow |
 | `examples/config.example` | Environment | Sample config file |
 | `install.sh` | Environment | Links `bin/os-buddy` into `~/.local/bin` |
 | `Makefile` | Tooling | `make test`, `make lint`, `make install` |

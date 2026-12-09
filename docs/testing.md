@@ -42,6 +42,24 @@ Pull requests and pushes run:
 
 Tests set `LC_ALL=C` and `NO_COLOR=1` to keep assertions deterministic. The suite also skips or isolates environment-dependent behavior through fixtures and temporary directories.
 
+## Test quality rules
+
+- Test files run in isolated subprocesses with `LC_ALL=C`, `NO_COLOR=1`, and `set -Eeuo pipefail`.
+- Temporary state is created only under `TEST_TMP` and cleaned after each test file.
+- Fixture names and scenario state are deterministic; tests must not use random names or shared host state.
+- API retry, timeout, malformed response, authentication, and blocked-response cases use files under `tests/fixtures/gemini/`.
+- Linux and macOS output parsers are tested with stored fixtures on both CI platforms.
+- New assertions include exit codes, regular expressions, file existence, missing files, and file modes.
+
+## Running one test
+
+```bash
+bash tests/test_gemini.sh
+bash tests/test_isolation.sh
+```
+
+A test file must not depend on environment variables or files left by another test file.
+
 ## Troubleshooting
 
 - Run only one file while debugging: `bash tests/test_<feature>.sh`
