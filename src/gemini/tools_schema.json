@@ -1,0 +1,102 @@
+[
+  {
+    "name": "run_command",
+    "description": "Execute a non-interactive shell command via bash and return stdout, stderr, and exit code. Subject to safety policy checks and user approval.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "The non-interactive shell command to execute."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "Maximum execution time in seconds before the command is terminated. Defaults to 120."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Concise one-sentence explanation of why this command is needed."
+        }
+      },
+      "required": ["command", "reason"]
+    }
+  },
+  {
+    "name": "read_file",
+    "description": "Read a text file and return numbered lines along with total line count. Prefer this over run_command for inspecting files.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the file to read."
+        },
+        "offset": {
+          "type": "integer",
+          "description": "1-based starting line number. Defaults to 1."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of lines to return. Defaults to 400."
+        }
+      },
+      "required": ["path"]
+    }
+  },
+  {
+    "name": "edit_file",
+    "description": "Modify an existing file by replacing an exact, unique text match, or create/update content when authorized. Subject to safety policy and user approval.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the file to edit."
+        },
+        "old_text": {
+          "type": "string",
+          "description": "Exact existing text to replace. Must match uniquely in the file; use empty string only when creating a new file."
+        },
+        "new_text": {
+          "type": "string",
+          "description": "Replacement text to write."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Concise one-sentence explanation of why this edit is needed."
+        }
+      },
+      "required": ["path", "old_text", "new_text", "reason"]
+    }
+  },
+  {
+    "name": "admin_task",
+    "description": "Run a built-in OS-Buddy administrative or diagnostic task (system status, health, disk, processes, users, or backups). Prefer this over raw shell commands for system administration.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "enum": ["status", "health", "disk", "proc", "users", "backup"],
+          "description": "The administrative domain to query or operate on."
+        },
+        "action": {
+          "type": "string",
+          "description": "Optional sub-action for the domain (e.g., report, kill, add, lock, unlock, delete, create, restore, schedule). Defaults to read-only report."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional positional arguments or flags for the administrative action."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Concise one-sentence explanation of why this administrative task is needed."
+        }
+      },
+      "required": ["task", "reason"]
+    }
+  }
+]
