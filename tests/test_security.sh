@@ -614,4 +614,19 @@ den_lines="$(OSBUDDY_AUDIT_LOG="$AUDIT_FILE" bash "$CLI" audit filter --decision
 assert_contains "$den_lines" "decision=DENIED" "cli audit filter --decision DENIED returns denied rows"
 assert_not_contains "$den_lines" "decision=APPROVED" "cli audit filter --decision DENIED excludes approved rows"
 
+# ---------------------------------------------------------------------
+# 14. Custom OSBUDDY_BLOCK_PATTERNS & policy_list_rules / cli rules
+# ---------------------------------------------------------------------
+OSBUDDY_BLOCK_PATTERNS=$'\ndocker[[:space:]]+system[[:space:]]+prune\n'
+assert_eq BLOCK "$(check_safety "docker system prune -af")" "OSBUDDY_BLOCK_PATTERNS blocks matching command"
+assert_eq ASK "$(check_safety "docker ps")" "OSBUDDY_BLOCK_PATTERNS does not block non-matching command"
+assert_eq ALLOW "$(check_safety "ls -la")" "empty lines in OSBUDDY_BLOCK_PATTERNS do not block ls"
+
+rules_txt="$(policy_list_rules)"
+assert_contains "$rules_txt" "custom_blocks=1" "policy_list_rules counts custom block patterns"
+rules_json="$(OSBUDDY_BLOCK_PATTERNS="$OSBUDDY_BLOCK_PATTERNS" bash "$CLI" rules --json)"
+assert_eq "1" "$(jq -r '.custom_block_count' <<< "$rules_json")" "cli rules --json reports custom_block_count"
+assert_contains "$(jq -r '.read_only | join(" ")' <<< "$rules_json")" "ls" "cli rules --json includes read_only list"
+unset OSBUDDY_BLOCK_PATTERNS
+
 finish

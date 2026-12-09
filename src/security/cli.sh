@@ -31,6 +31,7 @@ if [[ -z "${_OSBUDDY_SECURITY_CLI_LOADED:-}" ]]; then
 Usage:
   cli.sh check [--json] [--explain] [--strict] [--] <command_or_action>
   cli.sh self-check [--json]
+  cli.sh rules [--json]
   cli.sh audit [summary [--json] | recent [COUNT] | filter [--verdict V] [--decision D] [--limit N]]
   cli.sh redact [FILE]
   cli.sh --help
@@ -39,6 +40,7 @@ Subcommands:
   check       Classify a command/action (ALLOW, ASK, or BLOCK).
               With --strict, exits 0=ALLOW, 1=ASK, 2=BLOCK.
   self-check  Verify security modules, sanity verdicts, and audit hygiene.
+  rules       Display active policy rule counts and allowlist summary.
   audit       Show audit summary (default), recent entries, or filtered matches.
   redact      Scrub secrets from FILE in-place, or filter stdin to stdout.
 EOF
@@ -132,6 +134,9 @@ EOF
         ;;
       self-check)
         security_self_check "$@"
+        ;;
+      rules)
+        policy_list_rules "$@"
         ;;
       audit)
         local action="${1:-summary}"

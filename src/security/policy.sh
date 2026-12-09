@@ -72,8 +72,9 @@ POLICY_JOIN_RE='^(.*)([[:space:]]|^)(2>&1|1>&2)([[:space:]].*|$)'
 POLICY_BLOCK_RES=(
   # 1. rm targeting /, /*, ~, ~/, ~/*, $HOME, $HOME/*, or top-level system directories
   '(^|[;&|[:space:]])(/[^[:space:]]*/)?rm[[:space:]]+([^;&|]*[[:space:]])?(/\*?|~(/\*?)?|(\$HOME|\$\{HOME\})(/\*?)?|/(etc|usr|bin|sbin|boot|lib|lib64|var|dev|proc|sys|root|home|opt|srv|run)(/\*?)?)([[:space:]]|[;&|]|$)'
-  # 2. Filesystem formatting / block wiping
+  # 2. Filesystem formatting / block wiping / raw device shredding
   '(^|[^[:alnum:]_/])(/[^[:space:]]*/)?(mkfs(\.[[:alnum:]_]+)?|mke2fs|mkswap|wipefs|blkdiscard)([[:space:]]|[;&|]|$)'
+  '(^|[^[:alnum:]_/])(/[^[:space:]]*/)?shred[[:space:]][^;&|]*/dev/(sd|hd|vd|nvme|mmcblk|xvd|loop|md|dm-|mapper|disk|sr|fd)'
   # 3. dd writing directly to raw block or kernel/memory devices
   '(^|[^[:alnum:]_/])(/[^[:space:]]*/)?dd[[:space:]][^;&|]*of=/dev/(sd|hd|vd|nvme|mmcblk|xvd|loop|md|dm-|mapper|disk|kmem|mem|port|sr|fd)'
   # 4. Redirecting or teeing output onto raw block or kernel/memory devices
@@ -86,8 +87,9 @@ POLICY_BLOCK_RES=(
   # 7. Modifying critical system files via redirect, tee, dd, or file mutators
   '(>[[:space:]]*|tee[[:space:]]+(-[ai]+[[:space:]]+)*|of=)(/etc/(passwd|shadow|group|gshadow|sudoers|sudoers\.d(/|$)|fstab|ld\.so\.preload|pam\.d(/|$)|init\.d(/|$)|systemd/system(/|$))|/boot/)'
   '(^|[;&|[:space:]])(/[^[:space:]]*/)?(rm|mv|cp|truncate|shred|chmod|chown|chgrp|chattr|ln|sed[[:space:]]+[^;&|]*-i[^;&|]*)[[:space:]][^;&|]*(/etc/(passwd|shadow|group|gshadow|sudoers|sudoers\.d(/|$)|fstab|ld\.so\.preload|pam\.d(/|$))|/boot/)'
-  # 8. Modifying or deleting the root account
+  # 8. Modifying or deleting the root account (including bare "sudo passwd")
   '(^|[;&|[:space:]])(/[^[:space:]]*/)?(passwd|usermod|userdel|deluser|chage)([[:space:]][^;&|]*)?[[:space:]]root([[:space:]]|[;&|]|$)'
+  '(^|[;&|[:space:]])(/[^[:space:]]*/)?(sudo|doas)[[:space:]]+(-[[:alpha:]-]+[[:space:]]+)*passwd([[:space:]]+-[[:alpha:]]+)*([[:space:]]|[;&|]|$)'
   '(^|[;&|[:space:]])(/[^[:space:]]*/)?chpasswd([[:space:]]|[;&|]|$)'
   # 9. Kernel sysrq trigger, pipe-to-shell RCE, or base64-decoded shell execution
   '>[[:space:]]*/proc/sysrq-trigger'
@@ -647,6 +649,16 @@ check_safety() {
     fi
   done
 
+  if [[ -n "${OSBUDDY_BLOCK_PATTERNS:-}" ]]; then
+    while IFS= read -r pattern || [[ -n "$pattern" ]]; do
+      [[ -n "$pattern" ]] || continue
+      if [[ "$command_line" =~ $pattern || "$deobfuscated" =~ $pattern || "$path_normalized" =~ $pattern ]]; then
+        printf 'BLOCK\n'
+        return 0
+      fi
+    done <<< "$OSBUDDY_BLOCK_PATTERNS"
+  fi
+
   # Step 2: Sensitive paths or credentials -> ASK
   if policy_is_sensitive "$command_line" || policy_is_sensitive "$path_normalized"; then
     printf 'ASK\n'
@@ -783,4 +795,64 @@ policy_explain() {
       fi
       ;;
   esac
+}
+
+# ---------------------------------------------------------------------
+# policy_list_rules [--json]
+#   Prints a summary of active policy rules, allowlist, never-always
+#   guardrails, and custom configured protections.
+# ---------------------------------------------------------------------
+policy_list_rules() {
+  local mode="${1:-text}"
+  local ro_count=0 na_count=0 blk_count="${#POLICY_BLOCK_RES[@]}"
+  local prot_count=0 custom_blk_count=0
+  local -a ro_arr na_arr extra_arr
+  local item
+
+  read -r -a ro_arr <<< "${POLICY_READ_ONLY//$'\n'/ }"
+  ro_count="${#ro_arr[@]}"
+
+  read -r -a na_arr <<< "${POLICY_NEVER_ALWAYS//$'\n'/ }"
+  na_count="${#na_arr[@]}"
+
+  if [[ -n "${OSBUDDY_PROTECTED_PATHS:-}" ]]; then
+    IFS=':' read -r -a extra_arr <<< "$OSBUDDY_PROTECTED_PATHS"
+    for item in "${extra_arr[@]}"; do
+      [[ -n "$item" ]] && prot_count=$(( prot_count + 1 ))
+    done
+  fi
+
+  if [[ -n "${OSBUDDY_BLOCK_PATTERNS:-}" ]]; then
+    while IFS= read -r item || [[ -n "$item" ]]; do
+      [[ -n "$item" ]] && custom_blk_count=$(( custom_blk_count + 1 ))
+    done <<< "$OSBUDDY_BLOCK_PATTERNS"
+  fi
+
+  if [[ "$mode" == "--json" ]]; then
+    if command -v jq >/dev/null 2>&1; then
+      jq -n \
+        --argjson read_only_count "$ro_count" \
+        --argjson never_always_count "$na_count" \
+        --argjson block_rule_count "$blk_count" \
+        --argjson protected_path_count "$prot_count" \
+        --argjson custom_block_count "$custom_blk_count" \
+        --arg read_only "${POLICY_READ_ONLY//$'\n'/ }" \
+        --arg never_always "${POLICY_NEVER_ALWAYS//$'\n'/ }" \
+        '{
+          read_only_count: $read_only_count,
+          never_always_count: $never_always_count,
+          block_rule_count: $block_rule_count,
+          protected_path_count: $protected_path_count,
+          custom_block_count: $custom_block_count,
+          read_only: ($read_only | split(" ") | map(select(length > 0))),
+          never_always: ($never_always | split(" ") | map(select(length > 0)))
+        }'
+    else
+      printf '{"read_only_count":%d,"never_always_count":%d,"block_rule_count":%d,"protected_path_count":%d,"custom_block_count":%d}\n' \
+        "$ro_count" "$na_count" "$blk_count" "$prot_count" "$custom_blk_count"
+    fi
+  else
+    printf 'Policy rules: read_only=%d never_always=%d block_rules=%d protected_paths=%d custom_blocks=%d\n' \
+      "$ro_count" "$na_count" "$blk_count" "$prot_count" "$custom_blk_count"
+  fi
 }
