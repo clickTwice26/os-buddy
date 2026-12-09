@@ -78,3 +78,7 @@ Gemini fixtures use `NN-HHH.json`, where `NN` is call order and `HHH` is the HTT
 ## Platform test matrix
 
 Linux and macOS runs must pass the same parser assertions. macOS-only and Linux-only system commands should stay in smoke checks, while pure parsing uses fixture input. Bash 4.4 compatibility is required for every test file.
+
+## Pull-request checklist
+
+Before requesting review: add a fixture or test for each changed behavior, run all offline tests, run Bash syntax checks, and confirm no real API key or host-specific path is committed.
