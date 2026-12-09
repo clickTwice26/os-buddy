@@ -70,3 +70,7 @@ A test file must not depend on environment variables or files left by another te
 ## Fixture guide
 
 Gemini fixtures use `NN-HHH.json`, where `NN` is call order and `HHH` is the HTTP status. Each scenario folder contains one response for one API call. Keep fixtures deterministic and exclude real API keys or personal paths.
+
+## Platform test matrix
+
+Linux and macOS runs must pass the same parser assertions. macOS-only and Linux-only system commands should stay in smoke checks, while pure parsing uses fixture input. Bash 4.4 compatibility is required for every test file.
