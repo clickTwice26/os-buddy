@@ -108,3 +108,12 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: ShellCheck
         run: shellcheck bin/os-buddy lib/**/*.sh lib/*.sh src/**/*.sh install.sh tests/*.sh tests/fixtures/fake-curl.sh
+
+  syntax:
+    name: Bash syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Parse all Bash files
+        run: bash -n bin/os-buddy lib/**/*.sh lib/*.sh src/**/*.sh install.sh tests/*.sh tests/fixtures/fake-curl.sh
