@@ -67,6 +67,10 @@ A test file must not depend on environment variables or files left by another te
 - Use `OSBUDDY_TEST_REAL_USERS=1` only in disposable containers for real user-management tests.
 - If a test fails, treat application source changes as a separate teammate-owned task; testing changes should document the failure and add a deterministic regression test.
 
+## Debugging one failure
+
+Run `bash tests/test_<feature>.sh` for an isolated failure, export `LC_ALL=C NO_COLOR=1` for deterministic output, then rerun `bash tests/run.sh`. Report application regressions separately without changing implementation code in testing commits.
+
 ## Fixture guide
 
 Gemini fixtures use `NN-HHH.json`, where `NN` is call order and `HHH` is the HTTP status. Each scenario folder contains one response for one API call. Keep fixtures deterministic and exclude real API keys or personal paths.
