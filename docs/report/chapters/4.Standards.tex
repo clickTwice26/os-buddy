@@ -1,0 +1,135 @@
+\chapter{Engineering Standards and Mapping}\label{ch:standards}
+\chaptermark{Engineering Standards}
+
+\begin{center}
+This chapter discusses the impact of os-buddy on people, society and the environment, its ethical aspects and sustainability, the project's management and cost, and how the work maps to the program outcomes and to complex engineering problems and activities.
+\end{center}
+
+\section{Impact on Society, Environment and Sustainability}
+\subsection{Impact on Life}
+Many people who run a Linux machine (students, small offices, hobby servers) are not trained administrators. os-buddy gives them a one-word health check (\cmd{os-buddy status}) with a plain verdict, and lets them describe what they want in their own words instead of searching for command flags. Because every change is shown and explained before it runs, users also learn the underlying commands. Fewer accidental deletions and earlier warnings about full disks or missing backups mean less lost work.
+
+\subsection{Impact on Society \& Environment}
+AI agents that act on computers are becoming common. os-buddy shows a pattern that keeps a human in control: the model only proposes, a small fixed program decides, and changes need consent. Spreading this pattern helps reduce the harm of prompt injection and of over-trusted automation \cite{owasp-llm}.
+
+For the environment, the tool is light. It is a set of shell scripts with no server, database or graphical interface, and the admin commands run locally without any network or AI call. Only goals sent to the agent use the Gemini API, and the step limit, output cap and history trimming keep each request small, which bounds both cost and energy use. Early warnings about full disks and failing backups can also extend the useful life of existing hardware.
+
+\subsection{Ethical Aspects}
+\begin{itemize}
+  \item \textbf{Consent:} no change is made without the user's explicit approval; Enter, Ctrl-D or the absence of a human counts as ``no''.
+  \item \textbf{Transparency:} each approval shows the exact action, the model's reason and the risk. The \cmd{src/security/} layer adds an audit log of every decision.
+  \item \textbf{Privacy:} commands that would read private files (SSH keys, \cmd{.env}, \cmd{/etc/shadow}) ask first, because their content would be sent to an external service. The API key is kept out of process listings and out of agent commands, and secrets are redacted from output.
+  \item \textbf{Honesty:} the agent is instructed to report failure plainly, and the live runs in Chapter~\ref{ch:impl} show it doing so.
+  \item \textbf{Responsible use:} \cmd{users} and \cmd{proc kill} refuse to act on root, the current user, system accounts and PID 1, which limits the damage of a mistake.
+\end{itemize}
+
+\subsection{Sustainability Plan}
+\begin{itemize}
+  \item \textbf{Maintainability:} plain Bash with a header comment on every file and function, one module per job, and ShellCheck rules in \cmd{.shellcheckrc}.
+  \item \textbf{Verifiability:} the offline test suite needs no key and no network, so any future contributor can run it in seconds; CI runs it on every push.
+  \item \textbf{Portability:} only Bash, \cmd{curl} and \cmd{jq} are required, so the tool keeps working as distributions change.
+  \item \textbf{Vendor independence:} all API code is in \cmd{gemini.sh}, so another model provider can be added as a separate file.
+  \item \textbf{Documentation:} design, security, testing and limitations documents are kept in the repository next to the code.
+\end{itemize}
+
+\section{Project Management and Team Work}
+The team of five worked in parallel by area (Table~\ref{tab:roles}) using Git and GitHub, with changes checked by the test suite and CI before they were accepted. Weekly progress followed the timeline in Table~\ref{tab:timeline}.
+
+\textbf{Cost analysis.} Table~\ref{tab:budget} shows the main budget, which uses the Gemini API free tier, and an alternate budget for heavier use with a paid API plan. All software is free and open source, and the team used its own laptops.
+
+\begin{table}[H]
+\centering
+\caption{Budget (development and demonstration, about 5 weeks)}\label{tab:budget}
+\small
+\begin{tabularx}{\textwidth}{|X|p{3.2cm}|p{3.6cm}|}
+\hline
+\textbf{Item} & \textbf{Main budget} & \textbf{Alternate budget} \\ \hline
+Development machines (own laptops) & 0 BDT & 0 BDT \\ \hline
+Bash, curl, jq, Git, ShellCheck, Docker, \LaTeX & 0 BDT (open source) & 0 BDT \\ \hline
+GitHub repository and Actions CI (public repository) & 0 BDT & 0 BDT \\ \hline
+Gemini API & 0 BDT (free tier, rate-limited) & about 1\,500 BDT (paid usage for heavy testing and demos) \\ \hline
+Internet & existing connection & existing connection \\ \hline
+\textbf{Total} & \textbf{0 BDT} & \textbf{about 1\,500 BDT} \\ \hline
+\end{tabularx}
+\end{table}
+
+\textbf{Rationale for the alternate budget.} The free tier has request limits; if many goals are tested in a short time, the API returns HTTP 429 and os-buddy has to wait and retry. A small paid budget removes this delay for demonstrations or larger test runs. Because the admin commands never use the API, they cost nothing in either case.
+
+\textbf{Revenue model.} os-buddy is intended as free and open-source software. Possible income, if the project continues, would come from support and setup services for small organisations, workshops on safe shell automation, or a hosted policy-rule pack. None of these is required for the tool to be useful.
+
+\section{Complex Engineering Problem}
+
+\subsection{Mapping of Program Outcome}\label{sec:po-map}
+Table~\ref{tab:po_justification} maps the project to the program outcomes targeted by the course outcomes (Table~2 of the front matter). The PO definitions are those of the DIU BSc in CSE program \cite{diu-po}.
+
+\begin{table}[H]
+\centering
+\caption{Justification of Program Outcomes}\label{tab:po_justification}
+\small
+\begin{tabular}{|p{0.2\textwidth}|p{0.72\textwidth}|}
+\hline
+\textbf{PO's} & \textbf{Justification} \\
+\hline
+PO1 Engineering Knowledge (CO1) & We applied knowledge of Linux and shell programming throughout: \cmd{/proc} files, \cmd{ps}, \cmd{df}, \cmd{du}, \cmd{tar}, \cmd{sha256sum}, \cmd{crontab}, \cmd{useradd}/\cmd{usermod}, file permissions (0600 for secrets) and Bash features such as arrays, regular expressions, traps and background jobs, to build all admin scripts and the agent. \\
+\hline
+PO2 Problem Analysis (CO2) & We analysed operating-system behaviour to build the reports: process states, CPU and memory ranking and zombie detection in \cmd{proc}, CPU use measured from two \cmd{/proc/stat} samples, load relative to the number of cores, and alert thresholds. We also analysed the agent's performance (steps, retries, output size, recovery) against measured targets (Table~\ref{tab:perf}). \\
+\hline
+PO3 Design and Development of Solutions (CO3) & We designed the solution with the PEAS model, a layered architecture and a fail-closed safety policy, with public safety (no destructive or unapproved change) and privacy (no secret leaks) as design constraints. \\
+\hline
+PO9 Individual and Team Work (CO3) & Five members each led one area (agent, tools and admin scripts, Gemini client, security, testing and documents) and worked in parallel through Git, code review and shared CI. \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Note on CO2.} os-buddy does not implement CPU scheduling, page replacement or deadlock algorithms; those were covered in the lab exercises. In this project, CO2 is addressed through process monitoring and the analysis of process and resource behaviour, as described for PO2 above.
+
+\subsection{Complex Problem Solving}\label{sec:cps}
+Table~\ref{tab:p_solve} maps the project to the complex engineering problem attributes in the course outcome mapping. The rationale for each mapped attribute follows.
+
+\begin{center}
+    \begin{table}[ht]
+        \centering
+        \caption{Mapping with complex problem solving.}
+        \begin{tabular}{|p{0.12\textwidth}|p{0.12\textwidth}|p{0.12\textwidth}|p{0.12\textwidth}|p{0.12\textwidth}|p{0.12\textwidth}|p{0.12\textwidth}|}
+        \hline
+        EP1& EP2& EP3& EP4& EP5& EP6& EP7\\
+        Dept of Knowledge & Range of Conflicting Requirements & Depth of Analysis & Familiarity of Issues & Extent of Applicable Codes & Extent of Stakeholder Involvement & Inter-dependence\\
+        \hline
+        $\sqrt{}$ & $\sqrt{}$ & $\sqrt{}$ && $\sqrt{}$ &&\\
+        \hline
+        \end{tabular}
+        \label{tab:p_solve}
+    \end{table}
+\end{center}
+
+\textbf{EP1 Depth of knowledge (K1, K2).} The project needs knowledge of operating-system internals (processes, filesystems, accounts, scheduling of jobs with cron), shell programming, HTTP APIs and JSON, and the theory of intelligent agents. Many details differ between GNU/Linux, BusyBox and macOS, so the same report had to be implemented and tested for each.
+
+\textbf{EP2 Range of conflicting requirements.} Autonomy conflicts with safety: the agent should finish goals without bothering the user, but must never change anything without consent. Portability conflicts with simplicity (no GNU \cmd{timeout} on macOS), and helpful output conflicts with bounded cost (16~KB cap). We resolved these with a three-tier policy that lets read-only work run freely, explicit approval for changes, and hard limits on steps and output.
+
+\textbf{EP3 Depth of analysis.} There is no single correct way to decide whether a shell command is safe. We analysed shell syntax (pipes, chains, redirects, quoting, command substitution, background jobs) to design a classifier that fails closed, and analysed the agent's behaviour under API errors, loops and denials with recorded test scenarios.
+
+\textbf{EP5 Extent of applicable codes.} The work follows applicable standards and practices: POSIX command behaviour and Bash 4.4+ compatibility, ShellCheck rules, secure handling of secrets (file mode 0600, no secrets in process arguments or child environments, redaction), exit-code conventions, Keep a Changelog and Semantic Versioning, and the OWASP guidance on LLM application risks \cite{owasp-llm}.
+
+\subsection{Engineering Activities}\label{sec:cea}
+Table~\ref{tab:e_act} maps the project to the complex engineering activities. The rationale follows.
+\begin{center}
+    \begin{table}[ht]
+        \centering
+                \caption{Mapping with complex engineering activities.}
+        \begin{tabular}{|p{0.18\textwidth}|p{0.18\textwidth}|p{0.18\textwidth}|p{0.18\textwidth}|p{0.18\textwidth}|}
+        \hline
+        EA1& EA2& EA3& EA4& EA5\\
+        Range of resources & Level of Interaction & Innovation & Consequences for society and environment & Familiarity\\
+        \hline
+        $\sqrt{}$ & $\sqrt{}$ && $\sqrt{}$ &\\
+        \hline
+        \end{tabular}
+        \label{tab:e_act}
+    \end{table}
+\end{center}
+
+\textbf{EA1 Range of resources.} The project combines many resources: operating-system tools and \cmd{/proc}, an external AI service (Gemini API), Git and GitHub, GitHub Actions runners for macOS and Linux, Docker containers for several distributions, and the skills of five team members.
+
+\textbf{EA2 Level of interaction.} The system interacts continuously with three parties: the human (goals, approvals, questions), the AI model (requests and tool results in a loop) and the operating system (commands, files, processes). The team also interacted closely, because the agent, tools, policy and tests depend on each other.
+
+\textbf{EA4 Consequences for society and environment.} An agent that runs commands can cause real damage if it is wrong or manipulated. os-buddy is designed around these consequences: destructive patterns are blocked, every change needs consent, private data is protected, and the admin commands run offline with low resource use.

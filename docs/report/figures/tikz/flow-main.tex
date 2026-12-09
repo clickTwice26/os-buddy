@@ -1,0 +1,49 @@
+% figures/tikz/flow-main.tex: the whole program, start to end (simplified from docs/flowchart.md)
+\begin{tikzpicture}[node distance=0.5cm and 0.8cm]
+  \node[start] (st) {user runs os-buddy};
+  \node[decision, below=of st] (sys) {Bash $\ge$ 4.4 and Linux, macOS or BSD?};
+  \node[box, right=1.0cm of sys] (e1) {error, exit 1};
+  \node[decision, below=of sys] (adm) {first word is an admin command?};
+  \node[pstep, right=1.0cm of adm] (rep) {run the report\\\tiny no API key, read-only checks};
+  \node[start, right=0.6cm of rep] (x1) {exit 0 / 4 / 5};
+  \node[pstep, below=of adm] (cfg) {check curl, jq; load settings: defaults, config file, .env, environment, flags};
+  \node[decision, below=of cfg] (key) {GEMINI\_API\_KEY set?};
+  \node[box, right=1.0cm of key] (e2) {error, exit 1};
+  \node[decision, below=of key] (goal) {goal on the command line?};
+  \node[pstep, right=1.0cm of goal] (chat) {chat loop: \texttt{you>}\\\tiny /help, /reset, /exit};
+
+  % agent loop block
+  \node[pstep, below=0.9cm of goal, text width=3.6cm] (ask) {ask Gemini: history, system prompt, tools};
+  \node[decision, below=of ask] (calls) {reply has tool calls?};
+  \node[pstep, right=1.0cm of calls, text width=3.4cm] (run) {for each call: policy check, approve, run, wrap result};
+  \node[decision, above=of run] (lim) {step $>$ 30?};
+  \node[start, right=0.5cm of lim] (x3) {exit 3};
+  \node[pstep, below=of calls] (ans) {print the answer};
+  \node[start, below=of ans] (x0) {exit 0 (or back to chat)};
+
+  \begin{scope}[on background layer]
+    \node[draw=osbBlue, dashed, rounded corners, fill=osbBlue!4, inner sep=8pt,
+          fit=(ask)(calls)(run)(lim)(ans)] (loop) {};
+  \end{scope}
+  \node[font=\tiny\bfseries, text=osbBlue, anchor=north east] at (loop.north east) {agent loop};
+
+  \draw[flow] (st) -- (sys);
+  \draw[flow] (sys) -- node[lbl, above] {no} (e1);
+  \draw[flow] (sys) -- node[lbl, right] {yes} (adm);
+  \draw[flow] (adm) -- node[lbl, above] {yes} (rep);
+  \draw[flow] (rep) -- (x1);
+  \draw[flow] (adm) -- node[lbl, right] {no} (cfg);
+  \draw[flow] (cfg) -- (key);
+  \draw[flow] (key) -- node[lbl, above] {no} (e2);
+  \draw[flow] (key) -- node[lbl, right] {yes} (goal);
+  \draw[flow] (goal) -- node[lbl, above] {no} (chat);
+  \draw[flow] (goal) -- node[lbl, right] {yes} (ask);
+  \draw[flow] (chat.south) |- node[lbl, pos=0.25] {any text} ($(goal.south)!0.5!(ask.north)$);
+  \draw[flow] (ask) -- (calls);
+  \draw[flow] (calls) -- node[lbl, above] {yes} (run);
+  \draw[flow] (run) -- (lim);
+  \draw[flow] (lim) -- node[lbl, above] {no} (ask.east |- lim) ;
+  \draw[flow] (lim) -- node[lbl, above] {yes} (x3);
+  \draw[flow] (calls) -- node[lbl, right] {no} (ans);
+  \draw[flow] (ans) -- (x0);
+\end{tikzpicture}

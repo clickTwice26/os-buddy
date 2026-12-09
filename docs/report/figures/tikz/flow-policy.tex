@@ -1,0 +1,31 @@
+% figures/tikz/flow-policy.tex: how a command is classified (allow, ask or block)
+\begin{tikzpicture}[node distance=0.32cm and 0.9cm, decision/.append style={aspect=3.2, text width=3.4cm}]
+  \node[start] (in) {command text from the model};
+  \node[decision, below=of in] (b) {matches a block pattern?};
+  \node[blockN, right=1.3cm of b, text width=3.6cm] (blk) {BLOCK\\\tiny\mdseries rm -rf on / or $\sim$, mkfs, dd of=/dev/,\\fork bomb, chmod -R on /. Never runs, even with \texttt{-{}-yes}};
+  \node[decision, below=of b] (s) {mentions a private path?};
+  \node[askN, right=1.3cm of s, text width=3.6cm] (a1) {ASK\\\tiny\mdseries .ssh, .aws, .env, *.pem, *.key, /etc/shadow:\\content would leave the machine};
+  \node[pstep, below=of s] (mask) {mask quoted text; drop harmless redirects (2>/dev/null, 2>\&1)};
+  \node[decision, below=of mask] (d) {still has $>$ $<$ \$( ) backtick, newline or \&?};
+  \node[askN, right=1.3cm of d, text width=3.6cm] (a2) {ASK\\\tiny\mdseries may write a file, hide a command or run in the background};
+  \node[pstep, below=of d] (split) {split into simple commands at \texttt{|} \texttt{||} \texttt{\&\&} \texttt{;}};
+  \node[decision, below=of split] (l) {each first word on the read-only list?};
+  \node[askN, right=1.3cm of l, text width=3.6cm] (a3) {ASK\\\tiny\mdseries not known to be safe (fails closed)};
+  \node[decision, below=of l] (f) {any acting flag? (find -exec, sort -o, git push ...)};
+  \node[askN, right=1.3cm of f, text width=3.6cm] (a4) {ASK};
+  \node[allowN, below=of f, text width=3.3cm] (ok) {ALLOW\\\tiny\mdseries runs without asking};
+
+  \draw[flow] (in) -- (b);
+  \draw[flow] (b) -- node[lbl, above] {yes} (blk);
+  \draw[flow] (b) -- node[lbl, right] {no} (s);
+  \draw[flow] (s) -- node[lbl, above] {yes} (a1);
+  \draw[flow] (s) -- node[lbl, right] {no} (mask);
+  \draw[flow] (mask) -- (d);
+  \draw[flow] (d) -- node[lbl, above] {yes} (a2);
+  \draw[flow] (d) -- node[lbl, right] {no} (split);
+  \draw[flow] (split) -- (l);
+  \draw[flow] (l) -- node[lbl, above] {no} (a3);
+  \draw[flow] (l) -- node[lbl, right] {yes} (f);
+  \draw[flow] (f) -- node[lbl, above] {yes} (a4);
+  \draw[flow] (f) -- node[lbl, right] {no} (ok);
+\end{tikzpicture}

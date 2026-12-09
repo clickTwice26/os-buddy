@@ -1,0 +1,183 @@
+\chapter{Proposed Methodology/Architecture}\label{ch:method}
+\chaptermark{Methodology}
+
+\begin{center}
+This chapter turns the objectives into requirements, describes os-buddy as an intelligent agent with the PEAS model, presents the architecture with use case, flowchart and sequence diagrams, explains the terminal user interface, and shows how the team planned the work.
+\end{center}
+
+\begin{flushleft}
+\section{Requirement Analysis \& Design Specification}
+\subsection{Overview}
+\textbf{Functional requirements.} Table~\ref{tab:fr} lists what the system must do. They come from the course project statement (FR1--FR6) and from our agent design (FR7--FR12).
+
+\begin{table}[H]
+\centering
+\caption{Functional requirements}\label{tab:fr}
+\small
+\begin{tabularx}{\textwidth}{|p{1.0cm}|X|p{3.2cm}|}
+\hline
+\textbf{ID} & \textbf{Requirement} & \textbf{Command} \\ \hline
+FR1 & Process management: summary by state, top 10 by CPU and memory, search, stop a process after approval; never stop PID 1 or os-buddy itself & \cmd{proc}, \cmd{proc find}, \cmd{proc kill} \\ \hline
+FR2 & Disk monitoring: every real filesystem with use \% and an alert level; the biggest items in a folder & \cmd{disk [PATH]} \\ \hline
+FR3 & Backup automation: \cmd{.tar.gz} with SHA-256 checksum, keep the newest 7, verify, restore only into an empty folder, schedule with cron & \cmd{backup ...} \\ \hline
+FR4 & System health: uptime, CPU, load, memory, swap and fullest disk, each with a status & \cmd{health} \\ \hline
+FR5 & User management: people accounts, administrators, logged-in users, recent logins; add, lock, unlock and delete accounts; protect root, the current user and system accounts & \cmd{users ...} \\ \hline
+FR6 & One dashboard with a single verdict & \cmd{status} \\ \hline
+FR7 & Complete one plain-English goal and exit with a meaningful code & \cmd{os-buddy "goal"} \\ \hline
+FR8 & Chat with memory across turns; \cmd{/reset}, \cmd{/help}, \cmd{/exit} and report shortcuts & \cmd{os-buddy} \\ \hline
+FR9 & Tools for the model: run a command, read, write and edit a file, get a system report, ask the user & \cmd{share/tools.json} \\ \hline
+FR10 & Classify every action as allow, ask or block before it runs & policy \\ \hline
+FR11 & Ask the user before every change, showing the action, the model's reason and the risk & approval prompt \\ \hline
+FR12 & Configuration from flags, environment, \cmd{.env} or \cmd{\textasciitilde/.config/os-buddy/config} & config \\ \hline
+\end{tabularx}
+\end{table}
+
+\textbf{Non-functional requirements.}
+\begin{itemize}
+  \item \textbf{Portability:} Bash 4.4 to 5.x on Linux, macOS and WSL; only \cmd{curl} and \cmd{jq} as extra tools. Native Windows shells are refused with a hint to use WSL.
+  \item \textbf{Safety:} zero changes without approval; blocked patterns never run.
+  \item \textbf{Secret protection:} the API key never appears in \cmd{ps} output or in the environment of agent commands; output is redacted.
+  \item \textbf{Bounded cost:} at most 30 steps per goal, tool output capped at about 16~KB, history trimmed above 300~KB.
+  \item \textbf{Usability:} plain text with no colours or box drawing, so the output reads well in logs, cron mail and screen readers.
+  \item \textbf{Testability:} every behaviour can be tested offline with recorded API responses.
+\end{itemize}
+
+\textbf{The agent as a PEAS model.} We describe the agent with the PEAS framework (Performance, Environment, Actuators, Sensors) \cite{russell-norvig}, shown in Table~\ref{tab:peas}. os-buddy is a \emph{goal-based, model-based} agent: Gemini chooses actions toward the goal, and the conversation history is its internal state. A fixed rule layer in Bash sits between the model and the operating system.
+
+\begin{table}[H]
+\centering
+\caption{PEAS description of os-buddy}\label{tab:peas}
+\small
+\begin{tabularx}{\textwidth}{|>{\bfseries}p{2.3cm}|X|}
+\hline
+Performance & Goal completed and verified; 0 policy bypasses and 0 changes without approval; recovery from failed commands; at most 30 steps and no identical call more than 3 times; survives HTTP 429, 5xx, blocked and empty replies; key never leaked; clear exit codes (0 done, 1 error, 2 usage, 3 step limit). \\ \hline
+Environment & A local Linux or Unix host (shell, filesystem, processes), a human at the terminal or no human at all (cron, scripts), the Gemini API over the network, and untrusted text in files and command output. \\ \hline
+Actuators & \cmd{run\_command}, \cmd{read\_file}, \cmd{write\_file}, \cmd{edit\_file}, \cmd{system\_report}, \cmd{ask\_user}; all of them go through the safety policy. \\ \hline
+Sensors & Command stdout, stderr and exit code, file contents, machine facts in the system prompt (OS, shell, working folder, user), and the user's replies. \\ \hline
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:env} lists the properties of the task environment and what each one means for the design.
+
+\begin{table}[H]
+\centering
+\caption{Task environment properties and design consequences}\label{tab:env}
+\small
+\begin{tabularx}{\textwidth}{|p{2.6cm}|p{2.6cm}|X|}
+\hline
+\textbf{Property} & \textbf{Value} & \textbf{Design consequence} \\ \hline
+Observability & Partial & The agent inspects before acting; the system prompt gives OS, shell, folder and user facts \\ \hline
+Determinism & Stochastic & Commands can fail and the model varies, so every result is checked \\ \hline
+Episodes & Sequential & Actions have lasting effects, so history is kept and changes need approval \\ \hline
+Dynamics & Dynamic & The system changes during a task, so commands have timeouts (120~s) \\ \hline
+Actions & Discrete, very large space & Step limit and an allow / ask / block policy \\ \hline
+Agents & Single, cooperating with a human & \cmd{ask\_user} tool and approval prompts \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Proposed Methodology/ System Design}
+\textbf{Architecture.} Figure~\ref{fig:arch} shows the layers. The entry point \cmd{bin/os-buddy} checks the Bash version and operating system, loads the libraries in a fixed order (\cmd{lib/load.sh}) and picks one of three modes. The admin commands in \cmd{lib/admin/} never call the AI. The agent in \cmd{lib/ai/} talks to Gemini through \cmd{gemini.sh}, and every tool call goes through \cmd{tools.sh} and \cmd{policy.sh}. Shared helpers for messages, settings and report formatting live in \cmd{lib/core/}. The \cmd{src/} tree is a more modular rewrite of the security and tool layers (policy, approval, audit log, secret redaction), developed and tested alongside the running code.
+
+\diagram{architecture}{Layered architecture of os-buddy}{fig:arch}
+
+\textbf{Use cases.} Figure~\ref{fig:usecase} shows the actors and use cases. The user gives goals, chats, approves or denies actions, answers the agent's questions and runs admin reports. Cron or a script can run reports and one-shot goals with no human present; in that case every ``ask'' action is refused automatically. The Gemini API only plans; it never touches the system directly.
+
+\diagram{usecase}{Use case diagram (UC1--UC11)}{fig:usecase}
+
+\begin{table}[H]
+\centering
+\caption{Main use cases}\label{tab:uc}
+\small
+\begin{tabularx}{\textwidth}{|p{1.2cm}|p{3.4cm}|X|}
+\hline
+\textbf{ID} & \textbf{Use case} & \textbf{Main flow and rules} \\ \hline
+UC1 & Run one goal & User passes a goal; the agent loops until a reply has no tool call; exit 0, 1 or 3 \\ \hline
+UC2 & Chat with memory & \cmd{you>} prompt; history kept between turns; report shortcuts run without AI \\ \hline
+UC3 & Reset chat memory & \cmd{/reset} clears the history \\ \hline
+UC4 & Approve or deny & Shown only when the policy says ``ask''; \cmd{y}, \cmd{n} or \cmd{a} (always allow this program in this chat); Enter or Ctrl-D means no \\ \hline
+UC5 & Answer a question & The model calls \cmd{ask\_user} when the goal is unclear; fails when no human is present \\ \hline
+UC6 & Auto-approve & \cmd{-{}-yes} approves ``ask'' actions; ``block'' still never runs \\ \hline
+UC7--8 & Admin reports & \cmd{status}, \cmd{health}, \cmd{disk}, \cmd{proc}, \cmd{users}, \cmd{backup}; exit 0, 4 or 5 \\ \hline
+UC9--11 & Install, configure, help & \cmd{install.sh} links the command; key from environment, \cmd{.env} or config file \\ \hline
+\end{tabularx}
+\end{table}
+
+\textbf{Program flow.} Figure~\ref{fig:flowmain} shows the whole program. Admin commands are handled before the API key is checked, so they work offline. For a goal, the agent loop asks Gemini for the next step, runs each requested tool through the policy, and sends the results back, until Gemini answers in plain text or the step limit is reached.
+
+\diagram{flow-main}{Program flow from start to exit}{fig:flowmain}
+
+\textbf{Safety policy.} Figure~\ref{fig:flowpolicy} shows how \cmd{policy\_check\_command} classifies a command. It \emph{fails closed}: anything not clearly read-only becomes ``ask''. Block patterns are checked first, so a destructive command can never be approved, not even with \cmd{-{}-yes}.
+
+\diagram{flow-policy}{How a command is classified as allow, ask or block}{fig:flowpolicy}
+
+\textbf{Sequence diagrams.} Figure~\ref{fig:seqloop} follows one goal from the user's request to the final answer. Figure~\ref{fig:seqtool} zooms in on one \cmd{run\_command} call, Figure~\ref{fig:seqretry} shows how the Gemini call retries, and Figure~\ref{fig:seqadmin} shows an admin report, which needs no API at all.
+
+\diagram{seq-agent-loop}{Sequence diagram: one goal through the agent loop}{fig:seqloop}
+\diagram{seq-tool-policy}{Sequence diagram: one tool call through the safety policy}{fig:seqtool}
+\diagram{seq-gemini-retry}{Sequence diagram: calling Gemini with retries}{fig:seqretry}
+\diagram{seq-admin}{Sequence diagram: an admin report (no API key, no Gemini)}{fig:seqadmin}
+
+\subsection{UI Design}
+os-buddy is a terminal program, so its user interface is text. We followed four rules:
+\begin{enumerate}
+  \item \textbf{Plain text only.} No colours, box drawing or progress bars, so the output looks the same in a terminal, in a log file and in cron mail. (The screenshots in this report add colour to warnings only for readability.)
+  \item \textbf{One structure for every report:} a title line with the host and time, sections with underlined headings, aligned tables, and a final verdict of \cmd{[OK]}, \cmd{[WARNING]} or \cmd{[CRITICAL]} lines (\cmd{lib/core/report.sh}).
+  \item \textbf{Explicit approval.} Every change shows the exact action, the model's reason and the policy's risk text, then asks \cmd{[y] yes [n] no [a] always}. Enter or Ctrl-D counts as no.
+  \item \textbf{Meaningful exit codes} (Table~\ref{tab:exit}) so the commands can be used in scripts, for example \cmd{os-buddy disk || notify-send "disk almost full"}.
+\end{enumerate}
+
+\screen{help.png}{0.82}{Command-line help: modes, admin commands and options}{fig:help}
+
+\begin{table}[H]
+\centering
+\caption{Exit codes}\label{tab:exit}
+\small
+\begin{tabular}{|c|l|}
+\hline
+\textbf{Code} & \textbf{Meaning} \\ \hline
+0 & Done (also \cmd{-{}-help}, \cmd{-{}-version}, \cmd{/exit}); admin report: all fine \\ \hline
+1 & Error (missing tool, no API key, API failure, empty reply) \\ \hline
+2 & Usage error (bad flag, or no goal and no terminal) \\ \hline
+3 & Step limit reached before the goal was finished \\ \hline
+4 & Admin report: warning level (default 70 \%) \\ \hline
+5 & Admin report: critical level (default 90 \%) \\ \hline
+130 & Interrupted with Ctrl-C \\ \hline
+\end{tabular}
+\end{table}
+
+\section{Overall Project Plan}
+The work was split by area so that all five members could work at the same time (Table~\ref{tab:roles}). Design decisions, code review and the demonstration were shared.
+
+\begin{table}[H]
+\centering
+\caption{Division of work}\label{tab:roles}
+\small
+\begin{tabularx}{\textwidth}{|p{4.2cm}|p{3.6cm}|X|}
+\hline
+\textbf{Member} & \textbf{Main area} & \textbf{Responsibilities} \\ \hline
+Umma Iman Monea & Overall design, AI agent & PEAS design, agent loop, entry point \\ \hline
+Md. Kawsar Ahamed & Admin and tool lead & Agent tools and the admin scripts \\ \hline
+Shagato Chowdhury & Gemini connection & API client, retries, system prompt \\ \hline
+Mst. Washima Zinat Snigdha & Security and policy lead & Safety rules, approval prompts, audit and redaction \\ \hline
+Md Himel Ahmed & Testing and documents & Test suite, CI, documentation \\ \hline
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:timeline} shows the timeline, taken from the project's git history (85 commits between 4 November and 9 December 2026).
+
+\begin{table}[H]
+\centering
+\caption{Project timeline}\label{tab:timeline}
+\small
+\begin{tabularx}{\textwidth}{|p{3.4cm}|X|}
+\hline
+\textbf{Period} & \textbf{Work done} \\ \hline
+4--12 Nov 2026 & Requirements, PEAS design, first working version 0.1.0: chat and one-shot modes, agent loop, six tools, safety policy, API retries, offline tests \\ \hline
+13--19 Nov 2026 & Admin commands (disk, health, proc, backup, users, status), plain-text report layer, CI on macOS and Linux containers; proposal submitted (19 Nov) \\ \hline
+20 Nov--5 Dec 2026 & Fewer approval prompts for read-only chains, smarter approval prompt, \cmd{system\_report} tool, chat shortcuts \\ \hline
+6--9 Dec 2026 & Modular security layer in \cmd{src/} (policy, approval, audit, redaction, CLI), tool dispatcher, more tests, coverage script, documentation and this report \\ \hline
+\end{tabularx}
+\end{table}
+
+\textbf{Tools used:} Bash, \cmd{curl}, \cmd{jq}, Git and GitHub, GitHub Actions, ShellCheck, Docker (for Linux test containers), the Gemini API, and \LaTeX\ with TikZ for this report.
+\end{flushleft}

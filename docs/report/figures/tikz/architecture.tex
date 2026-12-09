@@ -1,0 +1,56 @@
+% figures/tikz/architecture.tex: layered architecture of os-buddy
+\begin{tikzpicture}
+  % ---- user and entry point ----
+  \osbactor{-0.6}{9.2}{User / cron}
+  \node[box, fill=osbBlue!10, draw=osbBlue, minimum width=12.0cm, minimum height=0.8cm] (entry) at (6.6,9.3)
+    {\textbf{bin/os-buddy}\quad entry point: Bash 4.4 and OS checks, flag parsing, mode selection\\
+     \tiny admin report \quad$\cdot$\quad one goal \quad$\cdot$\quad chat};
+  \draw[->, osbLine] (-0.25,9.3) -- (entry.west);
+
+  % ---- lib/admin ----
+  \node[layer, minimum width=3.6cm, minimum height=3.3cm, anchor=north west] (admin) at (0.6,8.4) {};
+  \node[font=\scriptsize\bfseries, anchor=north] at (admin.north) {lib/admin/ \ (no AI, no key)};
+  \node[box, text width=3.1cm] (adm1) at (2.4,7.45) {common.sh\\\tiny finds \texttt{admin\_cmd\_<word>}};
+  \node[box, text width=3.1cm] (adm2) at (2.4,6.4) {disk $\cdot$ health $\cdot$ proc\\backup $\cdot$ users $\cdot$ status};
+  \node[font=\tiny, align=center] at (2.4,5.55) {exit 0 OK, 4 warning, 5 critical};
+
+  % ---- lib/ai ----
+  \node[layer, minimum width=4.2cm, minimum height=3.3cm, anchor=north west] (ai) at (4.6,8.4) {};
+  \node[font=\scriptsize\bfseries, anchor=north] at (ai.north) {lib/ai/ \ (agent)};
+  \node[box, text width=3.7cm] (agent) at (6.7,7.45) {agent.sh\\\tiny loop, history, step limit 30};
+  \node[box, text width=1.6cm] (tools) at (5.65,6.45) {tools.sh\\\tiny 6 tools};
+  \node[box, text width=1.6cm] (gem) at (7.75,6.45) {gemini.sh\\\tiny 4 attempts};
+  \node[box, text width=1.6cm, fill=osbRed!8, draw=osbRed] (pol) at (5.65,5.45) {\textbf{policy.sh}\\\tiny allow/ask/block};
+  
+  % ---- src ----
+  \node[layer, minimum width=3.6cm, minimum height=3.3cm, anchor=north west] (src) at (9.2,8.4) {};
+  \node[font=\scriptsize\bfseries, anchor=north] at (src.north) {src/ \ (modular rewrite)};
+  \node[box, text width=3.1cm] (sec) at (11.0,7.4) {security/\\\tiny policy, approval, audit,\\redact, gate, cli};
+  \node[box, text width=3.1cm] (stl) at (11.0,6.3) {tools/\\\tiny dispatcher, cmd, file tools};
+  \node[box, text width=3.1cm] at (11.0,5.45) {admin/ \ gemini/};
+
+  % ---- core ----
+  \node[layer, minimum width=12.2cm, minimum height=0.75cm] (core) at (6.7,4.45)
+    {\textbf{lib/core/}\quad ui.sh (messages, approval prompt) \ $\cdot$\ text.sh \ $\cdot$\
+     config.sh (flags, .env, config file) \ $\cdot$\ report.sh (titles, tables, verdicts)};
+  \node[box, minimum width=5.6cm] (share) at (3.9,0.85) {\textbf{share/}\ system-prompt.txt, tools.json};
+  \node[box, minimum width=6.2cm] (tests) at (10.4,0.85) {\textbf{tests/}\ 19 files, fake-curl.sh with Gemini fixtures};
+
+  % ---- external ----
+  \node[box, fill=osbGreen!10, draw=osbGreen, minimum width=6.6cm, minimum height=0.85cm] (os) at (3.9,2.0)
+    {\textbf{Operating system}\\\tiny /proc, ps, df, du, tar, crontab, useradd, \texttt{bash -c}};
+  \node[ext, minimum width=4.8cm, minimum height=0.85cm] (api) at (10.4,2.0)
+    {\textbf{Gemini API} (external)\\\tiny HTTPS, function calling};
+
+  % ---- arrows ----
+  \draw[->, osbLine] (2.4,8.9) -- (admin.north);
+  \draw[->, osbLine] (6.7,8.9) -- (ai.north);
+  \draw[->, osbLine] (agent.south -| tools) -- (tools.north);
+  \draw[->, osbLine] (agent.south -| gem) -- (gem.north);
+  \draw[->, osbLine] (tools) -- (pol);
+  \draw[->, osbLine, dashed] (sec.west) -- ++(-0.3,0) |- node[lbl, pos=0.25, rotate=90] {same rules} (pol.east);
+  \draw[->, osbLine, thick] (1.2,5.1) -- node[lbl, pos=0.45] {read-only checks} (1.2,2.43);
+  \draw[->, osbLine, thick] (5.65,4.95) -- node[lbl, pos=0.45] {only allowed or approved} (5.65,2.43);
+  \draw[<->, osbLine, thick] (gem.east) -| (8.95,2.43);
+  \node[lbl] at (8.95,3.25) {HTTPS, key on curl stdin};
+\end{tikzpicture}

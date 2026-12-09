@@ -1,0 +1,29 @@
+% figures/tikz/seq-admin.tex: an admin report (no API key, no Gemini)
+\begin{tikzpicture}
+  \def\xU{0}\def\xE{2.6}\def\xC{5.2}\def\xR{7.8}\def\xO{10.4}\def\xP{13.0}
+  \osbactor{\xU}{0.15}{}
+  \node[part] at (\xU,-0.75) {User / cron};
+  \node[part] at (\xE,0) {bin/os-buddy};
+  \node[part] at (\xC,0) {admin/\\common.sh};
+  \node[part] at (\xR,0) {admin/disk.sh\\\tiny (or health, proc ...)};
+  \node[part] at (\xO,0) {Operating\\system};
+  \node[part] at (\xP,0) {core/\\report.sh};
+  \foreach \x in {\xE,\xC,\xR,\xO,\xP} \draw[life] (\x,-0.4) -- (\x,-11.4);
+  \draw[life] (\xU,-1.1) -- (\xU,-11.4);
+
+  \seqmsg{-1.5}{\xU}{\xE}{1\; os-buddy disk /var}
+  \seqmsg{-2.2}{\xE}{\xC}{2\; admin\_is\_command disk}
+  \seqret{-2.9}{\xC}{\xE}{true: admin\_cmd\_disk exists}
+  \seqmsg{-3.6}{\xE}{\xC}{3\; admin\_run disk /var}
+  \seqmsg{-4.3}{\xC}{\xR}{4\; admin\_cmd\_disk /var}
+  \seqmsg{-5.0}{\xR}{\xO}{5\; df -P -k, du -sk, /proc, ps}
+  \seqret{-5.7}{\xO}{\xR}{6\; raw numbers}
+  \seqself{-6.0}{\xR}{7\; parse (Linux and macOS differ)}
+  \seqmsg{-7.0}{\xR}{\xP}{8\; title, sections, tables}
+  \seqret{-7.7}{\xP}{\xU}{9\; plain-text report on stdout}
+  \seqself{-8.0}{\xR}{10\; compare to WARN 70 \% / CRIT 90 \%}
+  \seqmsg{-9.0}{\xR}{\xP}{11\; alerts and verdict}
+  \seqret{-9.7}{\xP}{\xU}{[OK], [WARNING] or [CRITICAL] lines}
+  \seqret{-10.4}{\xR}{\xE}{12\; status 0, 4 or 5}
+  \seqret{-11.1}{\xE}{\xU}{13\; exit with that status}
+\end{tikzpicture}

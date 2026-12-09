@@ -1,0 +1,47 @@
+% figures/tikz/usecase.tex: UML use case diagram (UC1-UC11 from docs/use-case-diagram.md)
+\begin{tikzpicture}
+  \draw[osbLine, rounded corners=4pt] (0,0) rectangle (11.6,11.2);
+  \node[anchor=north west, font=\small\bfseries] at (0.15,11.1) {os-buddy};
+
+  % ---- AI agent use cases (left column) ----
+  \node[uc] (uc1) at (3.0,9.9)  {\textbf{UC1} Run one goal};
+  \node[uc] (uc2) at (3.0,8.7)  {\textbf{UC2} Chat with memory};
+  \node[uc] (uc3) at (3.0,7.5)  {\textbf{UC3} Reset chat memory};
+  \node[uc] (uc4) at (3.0,6.2)  {\textbf{UC4} Approve or deny\\an action};
+  \node[uc] (uc5) at (3.0,4.9)  {\textbf{UC5} Answer a question\\from the agent};
+  \node[uc] (uc6) at (3.0,3.6)  {\textbf{UC6} Auto-approve\\with \texttt{-{}-yes}};
+
+  % ---- admin and setup use cases ----
+  \node[uc] (uc7)  at (3.0,2.2) {\textbf{UC7--UC8} Disk, health,\\proc, users, backup, status};
+  \node[uc] (uc9)  at (3.0,0.85) {\textbf{UC9--UC11} Install, configure,\\help and version};
+
+  % ---- internal use cases (right column) ----
+  \node[uc, minimum width=3.4cm] (plan) at (8.6,9.9) {Plan the next step};
+  \node[uc, minimum width=3.4cm] (tool) at (8.6,8.2) {Run a tool: command,\\read, write, edit};
+  \node[uc, minimum width=3.4cm] (pol)  at (8.6,6.2) {Check the safety\\policy (allow/ask/block)};
+  \node[uc, minimum width=3.4cm] (rep)  at (8.6,2.2) {Collect and print\\a plain-text report};
+
+  % ---- actors ----
+  \osbactor{-1.6}{6.2}{User}
+  \osbactor{-1.6}{1.5}{Cron /\\script}
+  \osbactor{13.3}{9.9}{Gemini API\\(external)}
+  \osbactor{13.3}{5.2}{Operating\\system}
+
+  \foreach \u in {uc1,uc2,uc3,uc4,uc5,uc6,uc7,uc9} \draw[osbLine] (-1.35,6.3) -- (\u.west);
+  \draw[osbLine] (-1.35,1.6) -- (uc7.west);
+  \draw[osbLine] (-1.35,1.6) -- (uc1.west);
+  \draw[osbLine] (plan.east) -- (13.05,9.9);
+  \draw[osbLine] (tool.east) -- (13.05,5.4);
+  \draw[osbLine] (rep.east) -- (13.05,5.0);
+
+  % ---- include / extend ----
+  \draw[rel] (uc2.east) to[out=10,in=200] node[rellab, pos=0.45] {\guillemotleft include\guillemotright} (plan.south west);
+  \draw[rel] (uc1.east) -- node[rellab, above] {\guillemotleft include\guillemotright} (plan.west);
+  \draw[rel] (plan.south) -- node[rellab, right] {\guillemotleft include\guillemotright} (tool.north);
+  \draw[rel] (tool.south) -- node[rellab, right] {\guillemotleft include\guillemotright} (pol.north);
+  \draw[rel] (uc4.east) -- node[rellab, above] {\guillemotleft extend\guillemotright} (pol.west);
+  \draw[rel] (uc6.east) to[out=20,in=230] node[rellab, pos=0.55] {\guillemotleft extend\guillemotright} (pol.south west);
+  \draw[rel] (uc5.east) to[out=25,in=250] node[rellab, pos=0.7] {\guillemotleft extend\guillemotright} (tool.south west);
+  \draw[rel] (uc3.north) -- node[rellab, right] {\guillemotleft extend\guillemotright} (uc2.south);
+  \draw[rel] (uc7.east) -- node[rellab, above] {\guillemotleft include\guillemotright} (rep.west);
+\end{tikzpicture}

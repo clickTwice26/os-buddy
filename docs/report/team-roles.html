@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OS-Buddy: team roles and files</title>
+<style>
+  body { font-family: "Segoe UI", Ubuntu, Arial, sans-serif; color: #1d2330; background: #fff;
+         max-width: 1100px; margin: 32px auto; padding: 0 24px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 32px 0 10px; }
+  p.sub { margin: 0 0 18px; color: #5a6070; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid #b9c0cc; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #e8ecf2; }
+  td.name { font-weight: 600; white-space: nowrap; }
+  td.role { white-space: nowrap; }
+  code { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12.5px;
+         background: #f2f4f7; padding: 1px 4px; border-radius: 3px; }
+  td.num { text-align: center; }
+</style>
+</head>
+<body>
+<h1>OS-Buddy: team roles and the files each member owns</h1>
+<p class="sub">CSE324 Operating Systems Lab, Daffodil International University</p>
+
+<table>
+  <tr><th>Member</th><th>Role</th><th>Files they own</th></tr>
+  <tr>
+    <td class="name">Umma Iman Monea</td>
+    <td class="role">Overall design and AI agent</td>
+    <td><code>bin/os-buddy</code> (entry point), <code>lib/ai/agent.sh</code> (agent loop), <code>lib/load.sh</code>,
+        <code>share/system-prompt.txt</code>, <code>docs/design.md</code> (PEAS design)</td>
+  </tr>
+  <tr>
+    <td class="name">Md. Kawsar Ahamed</td>
+    <td class="role">Admin and tool lead</td>
+    <td><code>lib/admin/*.sh</code> (disk, health, proc, backup, users, status, common), <code>lib/ai/tools.sh</code>,
+        <code>src/tools/*</code> (dispatcher, cmd_tools, file_tools, common), <code>src/admin/*</code>, <code>share/tools.json</code></td>
+  </tr>
+  <tr>
+    <td class="name">Shagato Chowdhury</td>
+    <td class="role">Gemini connection</td>
+    <td><code>lib/ai/gemini.sh</code>, <code>src/gemini/</code> (client, prompts, tools schema),
+        system prompt wording, <code>lib/core/config.sh</code> (API key and model settings)</td>
+  </tr>
+  <tr>
+    <td class="name">Mst. Washima Zinat Snigdha</td>
+    <td class="role">Security and policy lead</td>
+    <td><code>lib/ai/policy.sh</code>, <code>src/security/*</code> (policy, approval, audit, redact, gate, cli),
+        <code>lib/core/ui.sh</code> (approval prompt), <code>docs/security.md</code></td>
+  </tr>
+  <tr>
+    <td class="name">Md Himel Ahmed</td>
+    <td class="role">Testing and documents</td>
+    <td><code>tests/*</code> (19 test files, <code>helpers.sh</code>, <code>run.sh</code>, <code>coverage.sh</code>, fixtures),
+        <code>.github/workflows/test.yml</code>, <code>Makefile</code>, <code>.shellcheckrc</code>,
+        <code>docs/testing.md</code>, <code>docs/limitations.md</code>, <code>README.md</code>, <code>CHANGELOG.md</code>,
+        <code>docs/report/</code></td>
+  </tr>
+</table>
+
+<h2>Commits per area (git history)</h2>
+<table>
+  <tr><th>Area</th><th>Zinat2005</th><th>Kawsar309</th><th>darklight9911</th><th>himel-max</th><th>Shagato</th></tr>
+  <tr><td><code>src/security/</code></td><td class="num">15</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+  <tr><td><code>src/tools/</code></td><td class="num"></td><td class="num">5</td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+  <tr><td><code>bin/</code></td><td class="num"></td><td class="num"></td><td class="num">8</td><td class="num"></td><td class="num">2</td></tr>
+  <tr><td><code>share/</code></td><td class="num"></td><td class="num"></td><td class="num">4</td><td class="num"></td><td class="num">1</td></tr>
+  <tr><td><code>tests/</code></td><td class="num">13</td><td class="num"></td><td class="num">12</td><td class="num">9</td><td class="num">2</td></tr>
+  <tr><td><code>docs/</code></td><td class="num">10</td><td class="num"></td><td class="num">4</td><td class="num">6</td><td class="num">9</td></tr>
+  <tr><td><code>.github/</code></td><td class="num"></td><td class="num"></td><td class="num">3</td><td class="num">4</td><td class="num">1</td></tr>
+  <tr><td><code>lib/</code> (core, admin, ai)</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">2</td></tr>
+  <tr><th>Total commits</th><th class="num">18</th><th class="num">17</th><th class="num">18</th><th class="num">17</th><th class="num">13</th></tr>
+</table>
+</body>
+</html>

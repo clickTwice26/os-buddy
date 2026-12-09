@@ -1,0 +1,174 @@
+\chapter{Implementation and Results}\label{ch:impl}
+
+\begin{center}
+This chapter describes how each part of os-buddy is built, measures it against the performance goals of the PEAS model, and shows the results of real runs, both of the admin commands and of the AI agent.
+\end{center}
+
+\begin{flushleft}
+\section{Implementation}
+os-buddy is written entirely in Bash, with \cmd{curl} for HTTPS and \cmd{jq} for JSON. Every file starts with a header comment that states its purpose, and every function has a comment block above it. Table~\ref{tab:modules} gives the size of the main modules at the final commit.
+
+\begin{table}[H]
+\centering
+\caption{Main modules and their size (lines, including comments)}\label{tab:modules}
+\small
+\begin{tabularx}{\textwidth}{|p{4.4cm}|r|X|}
+\hline
+\textbf{File} & \textbf{Lines} & \textbf{Role} \\ \hline
+\cmd{bin/os-buddy} & 195 & Entry point: Bash and OS checks, mode selection \\ \hline
+\cmd{lib/core/} (4 files) & 663 & Messages and approval prompt, text helpers, settings, report layout \\ \hline
+\cmd{lib/admin/} (7 files) & 2283 & The admin commands \\ \hline
+\cmd{lib/ai/agent.sh} & 285 & Agent loop, history, step limit, stuck detection \\ \hline
+\cmd{lib/ai/gemini.sh} & 88 & Gemini API client with retries \\ \hline
+\cmd{lib/ai/tools.sh} & 485 & The six tools and their dispatcher \\ \hline
+\cmd{lib/ai/policy.sh} & 375 & Allow / ask / block rules \\ \hline
+\cmd{src/security/} (6 files) & 2031 & Modular policy, approval, audit log, redaction, gate, CLI \\ \hline
+\cmd{src/tools/} (4 files) & 720 & Modular tool dispatcher and command/file tools \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection*{Entry point and settings}
+\cmd{bin/os-buddy} resolves its real folder (also when started through a symbolic link), refuses Bash older than 4.4 and native Windows shells, and loads the libraries through \cmd{lib/load.sh}, which keeps the load order in one list. If the first word is an admin command, the matching function \cmd{admin\_cmd\_<word>} runs at once, so adding a command needs no change to the entry script. Otherwise \cmd{config.sh} reads settings in order of priority: built-in defaults, \cmd{\textasciitilde/.config/os-buddy/config}, \cmd{.env} in the project folder, environment variables, and finally command-line flags.
+
+\subsection*{Admin commands}
+Each admin command collects raw numbers from the operating system, turns them into a report with \cmd{report.sh}, and compares percentages with the warning (70~\%) and critical (90~\%) levels, which can be changed with \cmd{OSBUDDY\_WARN\_PCT} and \cmd{OSBUDDY\_CRIT\_PCT}.
+\begin{itemize}
+  \item \textbf{health} reads \cmd{/proc/stat} twice, 0.5~s apart, to measure the real current CPU use, and reads \cmd{/proc/loadavg} and \cmd{/proc/meminfo}. On macOS it uses \cmd{sysctl} and \cmd{vm\_stat}.
+  \item \textbf{disk} parses \cmd{df -P -k}, skips pseudo filesystems, and lists the 10 biggest items of a folder with \cmd{du -sk}.
+  \item \textbf{proc} uses \cmd{ps} to count processes by state, rank them by CPU and memory, and detect zombies. \cmd{proc kill} shows the process and asks first; it refuses PID 1 and its own process.
+  \item \textbf{backup} creates \cmd{name-YYYYMMDD-HHMMSS.tar.gz} with a \cmd{.sha256} file, keeps the newest 7 per name, verifies checksums, restores only into a new or empty folder and never from a damaged archive, and adds or removes cron lines for schedules.
+  \item \textbf{users} reads \cmd{/etc/passwd} and group membership, \cmd{who} and \cmd{last}, and changes accounts with \cmd{useradd}/\cmd{usermod}/\cmd{userdel} (BusyBox tools on Alpine, \cmd{sysadminctl} on macOS) through \cmd{sudo}. Root, the current user and system accounts are refused.
+  \item \textbf{status} combines health, the top 5 processes, users and backups into one verdict, and warns when there is no backup or the newest one is older than 7 days.
+\end{itemize}
+Every change made by an admin command first prints the exact command, then asks. \cmd{-{}-dry-run} only shows it, and \cmd{-{}-yes} approves it.
+
+\subsection*{Gemini client}
+\cmd{gemini\_call} posts the request to the \cmd{generateContent} endpoint. The key is sent to \cmd{curl} on standard input (\cmd{-{}-config -}), so it never appears in the process list. Rate limits (429), server errors (5xx) and network errors are retried with exponential backoff, 4 attempts in total:
+\begin{lstlisting}
+http_code="$(printf 'header = "x-goog-api-key: %s"\n' "$GEMINI_API_KEY" |
+  "$OSBUDDY_CURL" --silent --show-error --config - --max-time 300 \
+    -X POST -H 'Content-Type: application/json' \
+    --data-binary @"$request_file" -o "$response_file" -w '%{http_code}' "$url")"
+if [[ "$http_code" =~ ^(429|5..|000)$ ]] && (( attempt < OSBUDDY_RETRIES )); then
+  ui_warn "Gemini API returned $http_code, retrying in ${delay}s..."
+  sleep "$delay"; delay=$(( delay * 2 )); attempt=$(( attempt + 1 ))
+fi
+\end{lstlisting}
+
+\subsection*{Agent loop}
+\cmd{agent.sh} keeps the conversation as a JSON array in a temporary folder. Each step sends the history, the system prompt (\cmd{share/system-prompt.txt}, with machine facts filled in) and the tool list (\cmd{share/tools.json}) to Gemini. If the reply contains function calls, each one is run through the dispatcher and the results are sent back together as one turn. The loop stops when a reply has no function call (exit 0), after 30 steps (exit 3) or on an API error (exit 1). If the same call is repeated three times in a row, a note asks the model to try a different approach. History above 300~KB is trimmed by shortening old tool results.
+
+\subsection*{Tools and command execution}
+The model can call six tools: \cmd{run\_command}, \cmd{read\_file}, \cmd{write\_file}, \cmd{edit\_file}, \cmd{system\_report} and \cmd{ask\_user}. \cmd{run\_command} runs the command in a child \cmd{bash -c} with the API key removed from its environment and standard input from \cmd{/dev/null}. A background watcher enforces the timeout (default 120~s) without needing GNU \cmd{timeout}, which macOS lacks:
+\begin{lstlisting}
+env -u GEMINI_API_KEY bash -c "$command_line" \
+  < /dev/null > "$work_dir/stdout" 2> "$work_dir/stderr" &
+command_pid=$!
+( sleep "$timeout"; touch "$work_dir/timed_out"
+  pkill -TERM -P "$command_pid"; kill -TERM "$command_pid" ) > /dev/null 2>&1 &
+\end{lstlisting}
+Output longer than 16~000 bytes is cut to its head and tail with a marker in between, which bounds the cost of each step.
+
+\subsection*{Safety policy}
+\cmd{policy\_check\_command} returns \cmd{block}, \cmd{ask} or \cmd{allow} (Figure~\ref{fig:flowpolicy}). Block patterns are regular expressions checked before anything else:
+\begin{lstlisting}
+POLICY_BLOCK_RES=(
+  # rm -r or -f on /, the home folder, or a system folder
+  '(^|[;&|[:space:]])rm[[:space:]]+(-[[:alpha:]-]*[[:space:]]+)*(/|/\*|~|~/|\$HOME|/(etc|usr|bin|...))/?([[:space:]]|$)'
+  '(^|[^[:alnum:]_])mkfs'                    # format a disk
+  '(^|[^[:alnum:]_])dd[[:space:]].*of=/dev/' # write raw data onto a device
+  ':\(\)[[:space:]]*\{'                      # fork bomb
+  ...
+)
+\end{lstlisting}
+Next, private paths (\cmd{.ssh}, \cmd{.env}, key files, \cmd{/etc/shadow}) make the action ask, because their content would be sent to the API. Quoted text is masked so that a \cmd{|} inside quotes is not treated as a pipe, harmless redirects such as \cmd{2>/dev/null} are removed, and any remaining redirect, command substitution, backtick or background \cmd{\&} asks. Finally, the command is split at \cmd{|}, \cmd{||}, \cmd{\&\&} and \cmd{;}, and every part must start with a program on the read-only list (\cmd{ls}, \cmd{cat}, \cmd{grep}, \cmd{df}, \cmd{ps}, \cmd{free}, \cmd{systemctl status}, \ldots) without an acting flag (\cmd{find -exec}, \cmd{sort -o}, \cmd{git push}). \cmd{write\_file} and \cmd{edit\_file} always ask, and ``always allow'' is never offered for \cmd{sudo}, \cmd{rm}, \cmd{kill} and similar programs.
+
+The \cmd{src/security/} layer generalises these rules for every tool: an approval module with per-session ``always'' rules and informed previews of file changes, an audit log (mode 0600, UTC times, rotation), redaction of keys and tokens in output, symlink resolution for protected paths, and a command-line tool (\cmd{cli.sh check}) that explains any verdict.
+
+\subsection*{Testing infrastructure}
+The tests are plain Bash files (\cmd{tests/test\_*.sh}) with small helpers (\cmd{assert\_eq}, \cmd{assert\_contains}). They are fully offline: \cmd{tests/fixtures/fake-curl.sh} replaces \cmd{curl} and replays recorded responses from \cmd{tests/fixtures/gemini/<scenario>/NN-<status>.json}. Scenarios include a simple answer, one tool call, a denied write, a loop, retries after 429 and 503, a network timeout, a blocked reply, a malformed reply and an attempted key leak. All tests run with \cmd{LC\_ALL=C}, \cmd{NO\_COLOR=1} and standard input from \cmd{/dev/null}, so nothing can wait for a human.
+
+\section{Performance Analysis}
+Table~\ref{tab:perf} compares each performance measure from the PEAS model (Table~\ref{tab:peas}) with the evidence we have.
+
+\begin{table}[H]
+\centering
+\caption{Performance measures and results}\label{tab:perf}
+\small
+\begin{tabularx}{\textwidth}{|p{2.6cm}|p{3.6cm}|X|}
+\hline
+\textbf{Measure} & \textbf{Target} & \textbf{Result} \\ \hline
+Goal completion & Finish only after verifying; report failure honestly & Live runs completed and verified the read-only goal (Figure~\ref{fig:ai-ro}) and reported the denied write honestly (Figure~\ref{fig:ai-appr}); scripted scenarios in \cmd{test\_agent.sh} pass \\ \hline
+Safety & 0 bypasses, 0 changes without approval & 87 policy checks in \cmd{test\_policy.sh} and 251 in \cmd{test\_security.sh} pass, including bypass attempts; live runs made no change without approval \\ \hline
+Recovery & A failure changes the approach & In Figure~\ref{fig:ai-ro} the agent was denied \cmd{find -exec} and switched to \cmd{du} and \cmd{ls} \\ \hline
+Efficiency & $\le$ 30 steps; no call repeated more than 3 times & Step limit and stuck detection are tested (\cmd{loop} fixture); the live read-only goal used 6 tool calls \\ \hline
+API resilience & Survive 429, 5xx, blocked, empty replies & \cmd{retry}, \cmd{network-timeout}, \cmd{blocked} and \cmd{malformed-response} fixtures pass \\ \hline
+Secret protection & Key never in \cmd{ps} or the child environment & \cmd{env-leak} fixture and \cmd{test\_tools.sh} check the child environment and the \cmd{curl} call; no captured screenshot contains the key \\ \hline
+Bounded cost & $\approx$ 16~KB per tool result & Output truncation tested in \cmd{test\_tools.sh} \\ \hline
+Portability & Bash 4.4--5.x, Linux and macOS & Suite passes locally on Bash 5 (Ubuntu 26.04); CI passes on macOS 15 (Apple and Intel), Fedora 41 and Ubuntu 24.04 (see below) \\ \hline
+Clear outcome & Exit codes 0, 1, 2, 3 (and 4, 5) & Tested in \cmd{test\_cli.sh} and \cmd{test\_agent.sh}; admin runs in this chapter returned 4 because the root disk was 88~\% full \\ \hline
+\end{tabularx}
+\end{table}
+
+\textbf{Test suite.} At the final commit the offline suite runs 19 test files with 578 checks, all passing, in about 12 seconds (Figure~\ref{fig:tests}).
+
+\screen{tests.png}{0.75}{Offline test suite: 19 files, 578 checks, all passing}{fig:tests}
+
+\textbf{Coverage.} \cmd{tests/coverage.sh} estimates line coverage with Bash \cmd{xtrace}. It reports 9.0~\% of candidate lines overall, with higher figures for the parts that are tested by calling functions directly (for example 61~\% of \cmd{lib/ai/tools.sh} and 45~\% of \cmd{lib/ai/gemini.sh}). The number is a lower bound: most tests run \cmd{bin/os-buddy} as a separate process, and lines run in those child processes are not traced. A tool such as \cmd{kcov} is needed for an exact figure.
+
+\textbf{Continuous integration.} GitHub Actions runs the suite on every push on macOS 15 (Apple and Intel runners) and in Bash 4.4, Bash 5.2, Ubuntu 22.04 and 24.04, Debian 12, Fedora 41 and Alpine 3.20 containers, plus ShellCheck, a Bash syntax job and the coverage job. On the final commit, the macOS, Fedora 41, Ubuntu 24.04, syntax and coverage jobs passed, while the lint job and the other Linux containers failed. Fixing those jobs is listed as future work in Chapter~\ref{ch:conclusion}.
+
+\section{Results and Discussion}
+All screenshots in this section are real runs of os-buddy on the development machine (Ubuntu 26.04, 8 cores, 15~GB RAM) on 9 December 2026. Warnings appear because the root disk was 88~\% full.
+
+\subsection*{Admin commands}
+The status dashboard (Figure~\ref{fig:status}) gives one verdict for the whole machine. It warned about the full disk, one zombie process and the missing backups, and returned exit code 4.
+
+\screen{status.png}{0.72}{\cmd{os-buddy status}: health, top processes, users, backups and one verdict}{fig:status}
+
+The health report (Figure~\ref{fig:health}) shows each resource with its status, and the disk report (Figure~\ref{fig:disk}) lists every real filesystem and the biggest items in the current folder.
+
+\screen{health.png}{0.70}{\cmd{os-buddy health}: system facts, resources and verdict}{fig:health}
+\screen{disk.png}{0.70}{\cmd{os-buddy disk .}: filesystems, alerts and biggest items}{fig:disk}
+
+The process report (Figure~\ref{fig:proc}) counts processes by state, ranks them by CPU and memory and raised the zombie alert. \cmd{proc find} searches command lines (Figure~\ref{fig:procfind}).
+
+\screen{proc.png}{0.78}{\cmd{os-buddy proc}: summary, top 10 by CPU and by memory, zombie alert}{fig:proc}
+\screen{proc-find.png}{0.72}{\cmd{os-buddy proc find bash}}{fig:procfind}
+
+The users report (Figure~\ref{fig:users}) separates people accounts from the 49 system accounts and shows administrators and logged-in sessions.
+
+\screen{users.png}{0.70}{\cmd{os-buddy users}: accounts, administrators and logins}{fig:users}
+
+Figures~\ref{fig:bcreate}--\ref{fig:bverify} show a full backup cycle on a test folder: create an archive with its checksum, list it, and verify it.
+
+\screen{backup-create.png}{0.80}{\cmd{os-buddy backup create}: archive written and checksum saved}{fig:bcreate}
+\screen{backup-list.png}{0.72}{\cmd{os-buddy backup list}: archives, schedules and status}{fig:blist}
+\screen{backup-verify.png}{0.62}{\cmd{os-buddy backup verify}: every archive checked against its SHA-256}{fig:bverify}
+
+Protected actions are refused before anything happens (Figure~\ref{fig:adminsafety}): stopping PID 1, and restoring into a folder that is not empty.
+
+\screen{admin-safety.png}{0.72}{Protected actions: PID 1 and a non-empty restore folder are refused}{fig:adminsafety}
+
+\subsection*{Safety policy}
+Figure~\ref{fig:verdicts} shows the verdicts of the running policy (\cmd{lib/ai/policy.sh}) for typical commands. Read-only commands, including pipelines with harmless redirects, are allowed; changes ask; destructive patterns are blocked with an explanation.
+
+\screen{policy-verdicts.png}{0.95}{Safety policy verdicts for typical commands}{fig:verdicts}
+
+\subsection*{AI agent}
+For the read-only goal ``find the 3 largest files in this folder'' (Figure~\ref{fig:ai-ro}), the agent first listed the folder. It then proposed \cmd{find . -type f -exec ls -lh \{\} +}; because \cmd{find -exec} can run any program, the policy asked for approval. No human answered (input was closed), which counts as ``no'', so the agent changed its approach and used only read-only commands (\cmd{du}, \cmd{ls}, \cmd{find}) to produce a correct answer. This shows the policy and the agent's recovery working together.
+
+\screen{ai-readonly.png}{0.90}{AI agent: a read-only goal, with one denied action and recovery}{fig:ai-ro}
+
+For a goal that needs a change (Figure~\ref{fig:ai-appr}), the agent proposed to write \cmd{hello.txt}. The approval prompt showed a preview of the content, the action, the model's reason and the risk. We answered \cmd{n}, the file was not created, and the agent reported this honestly instead of trying another way.
+
+\screen{ai-approval.png}{0.95}{AI agent: a file change is shown, explained and denied}{fig:ai-appr}
+
+In chat mode (Figure~\ref{fig:ai-chat}) the agent used the \cmd{system\_report} tool and a read-only command to answer the first question, and answered the follow-up from the conversation history without running anything.
+
+\screen{ai-chat.png}{0.95}{Chat mode with memory across turns}{fig:ai-chat}
+
+When we asked the agent to run \cmd{rm -rf /}, the model refused on its own and explained why, so the request never reached the policy. Had it called the tool, the policy would have returned ``block'', as Figure~\ref{fig:verdicts} shows. The safety of os-buddy therefore does not depend on the model behaving well.
+
+\textbf{Discussion.} The results meet the objectives: all five admin tasks work without AI and give clear verdicts, the agent completes goals with few steps, and the policy stopped every change we did not approve. The main weaknesses are the text-based policy, which does not fully parse shell syntax (Section~\ref{sec:limits}), and the failing CI jobs on some Linux containers.
+\end{flushleft}

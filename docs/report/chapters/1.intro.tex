@@ -1,0 +1,65 @@
+\chapter{Introduction}
+
+\begin{center}
+\noindent This chapter explains the problem os-buddy addresses, why we chose it, what we set out to build, how it compares with existing tools, and what the project delivers.
+\end{center}
+
+\begin{flushleft}
+\section{Introduction}
+System administration on Linux and other Unix-like systems is still mostly done by hand at a terminal. An administrator checks disk space with \cmd{df}, looks for heavy processes with \cmd{ps}, creates archives with \cmd{tar}, schedules jobs with \cmd{crontab} and manages accounts with \cmd{useradd} and \cmd{usermod}. Each task is simple, but the commands, flags and output formats differ between systems, and a single mistyped command such as \cmd{rm -rf} on the wrong path can destroy data.
+
+At the same time, large language models (LLMs) can now propose shell commands from a plain-English request. Running such commands without checking them is unsafe: the model can be wrong, can misread the situation, or can be misled by text inside a file or command output (prompt injection) \cite{owasp-llm}. Most chat tools leave all checking to the user.
+
+\textbf{Problem statement.} The course project list for CSE324 asks for shell scripts that automate process management, disk monitoring, backup automation, system health monitoring and user management (project 9, ``Shell Script based Project''). We extend this with a second question: \emph{can an AI agent written in plain Bash carry out other administration goals described in natural language, while a fixed rule layer guarantees that nothing harmful runs without the user's approval?}
+
+os-buddy answers both parts. It is a single command with:
+\begin{itemize}
+  \item six fixed admin reports (\cmd{status}, \cmd{health}, \cmd{disk}, \cmd{proc}, \cmd{backup}, \cmd{users}) that need no API key and no network, and
+  \item an AI agent based on Google Gemini function calling \cite{gemini-fc}, which plans, runs commands, reads and edits files and checks the results until a goal is done. Every action passes a safety policy that sorts it into \emph{allow}, \emph{ask} or \emph{block}.
+\end{itemize}
+
+\section{Motivation}
+The course covers Linux commands, shell programming, file and permission management, process monitoring, user administration and system logging. We wanted a project that uses all of these in one real tool rather than in separate exercises. Writing everything in Bash \cite{bash-manual} forces us to work directly with \cmd{/proc}, \cmd{ps}, \cmd{df}, \cmd{du}, \cmd{tar}, \cmd{sha256sum}, \cmd{crontab} and the account tools, and to handle the differences between GNU, BusyBox (Alpine) and BSD/macOS versions.
+
+The computational motivation is the agent itself. An AI agent is a loop that senses, decides and acts in an environment \cite{russell-norvig}. Building that loop with a hard safety boundary, bounded steps and bounded cost, in a language with no objects and no exceptions, is a real design problem. For us, the project is also practice in team software engineering: version control, automated tests on several operating systems, static analysis with ShellCheck \cite{shellcheck} and clear documentation.
+
+\section{Objectives}
+The objectives of the project are:
+\begin{enumerate}
+  \item \textbf{Admin scripts.} Write one script for each task in the project statement: process management, disk monitoring, backup automation, system health monitoring and user management. Add a single status dashboard. Each script prints a plain-text report and returns an exit code (0 fine, 4 warning, 5 critical) so it also works in cron.
+  \item \textbf{AI agent.} Build an agent that takes a plain-English goal, plans the steps, runs commands, reads and edits files, checks results, and stops when the goal is done or after at most 30 steps.
+  \item \textbf{Safety policy.} Design rules that let read-only commands run on their own, ask the user before any change, and always block destructive patterns, even when the user passes \cmd{-{}-yes}. The model must not be able to override these rules.
+  \item \textbf{Reliable and private API use.} Connect to Gemini with retries for rate limits and server errors, and keep the API key out of process listings and out of the environment of commands the agent runs.
+  \item \textbf{Quality.} Prove the behaviour with an offline test suite and run it automatically on Linux and macOS.
+\end{enumerate}
+
+\section{Feasibility Study}
+We looked at three groups of existing work.
+
+\textbf{Web-based administration panels.} Webmin \cite{webmin} and Cockpit \cite{cockpit} give a graphical view of disks, services, users and logs. They are mature, but they need a running web service, extra packages and a browser. They do not take free-form goals, and their safety model is the user's own clicks.
+
+\textbf{Classic monitoring tools.} Tools such as \cmd{top}/\cmd{htop}, \cmd{df}, \cmd{du} and logrotate-style backup scripts each solve one task well. Combining them into one readable report, with alert levels and exit codes, is exactly what a set of shell scripts can add.
+
+\textbf{LLM command-line assistants.} Recent command-line assistants and agents translate natural language into shell commands or run multi-step tasks. Function calling \cite{gemini-fc} lets a model request a specific tool with structured arguments, which makes it possible to put a program, not the model, in control of execution. The risk of these tools is well documented: OWASP lists prompt injection and excessive agency among the top risks for LLM applications \cite{owasp-llm}.
+
+\textbf{Feasibility.} Bash 4.4 or newer, \cmd{curl} and \cmd{jq} are available on every target system, and the Gemini API offers a free tier that is enough for development and demonstration. The technical risk (parsing JSON, retries, timeouts in Bash) was checked with a minimum working version in the first week of November 2026. The project was therefore feasible with no hardware or software budget.
+
+\section{Gap Analysis}
+Existing tools either give fixed views (admin panels, monitoring tools) or flexible but loosely controlled automation (LLM assistants). We found few tools that combine:
+\begin{itemize}
+  \item offline, script-friendly admin reports with alert levels and exit codes,
+  \item an agent that can do open-ended tasks, and
+  \item a small, fixed and testable safety layer that the model cannot bypass, written in the same language as the scripts and with no services or GUI needed.
+\end{itemize}
+os-buddy targets this gap. It is portable (Linux, macOS, WSL), has no runtime dependencies beyond \cmd{curl} and \cmd{jq}, and keeps the human in control of every change.
+
+\section{Project Outcome}
+The project produced:
+\begin{itemize}
+  \item a working command-line tool, \cmd{os-buddy}, with six admin commands and two AI modes (one goal, or chat with memory);
+  \item a three-tier safety policy with its rules and test cases;
+  \item an offline test suite of 19 test files and 578 checks that replay recorded Gemini responses, plus a CI workflow for macOS and several Linux distributions;
+  \item design documents: a PEAS model, flowcharts, sequence diagrams, use case diagrams, a security description and a list of known limitations.
+\end{itemize}
+The rest of this report describes the design (Chapter~\ref{ch:method}), the implementation and results (Chapter~\ref{ch:impl}), the engineering standards and course outcome mapping (Chapter~\ref{ch:standards}) and our conclusions (Chapter~\ref{ch:conclusion}).
+\end{flushleft}

@@ -1,0 +1,38 @@
+% figures/tikz/seq-tool-policy.tex: one run_command tool call through the policy
+\begin{tikzpicture}
+  \def\xU{0}\def\xA{2.6}\def\xT{5.2}\def\xP{7.8}\def\xI{10.4}\def\xS{13.0}
+  \osbactor{\xU}{0.15}{}
+  \node[part] at (\xU,-0.75) {User};
+  \node[part] at (\xA,0) {agent.sh};
+  \node[part] at (\xT,0) {tools.sh};
+  \node[part] at (\xP,0) {policy.sh};
+  \node[part] at (\xI,0) {ui.sh};
+  \node[part] at (\xS,0) {bash -c\\\tiny child process};
+  \foreach \x in {\xA,\xT,\xP,\xI,\xS} \draw[life] (\x,-0.4) -- (\x,-15.0);
+  \draw[life] (\xU,-1.1) -- (\xU,-15.0);
+
+  \seqmsg{-1.5}{\xA}{\xT}{1\; tools\_dispatch run\_command}
+  \seqself{-1.9}{\xT}{2\; read command,\\timeout (120 s)}
+  \seqmsg{-2.9}{\xT}{\xP}{3\; policy\_check\_command}
+  \node[note, anchor=west, text width=4.4cm] at (8.0,-3.55)
+     {1 block patterns (rm -rf /, mkfs, dd, fork bomb)\\2 private paths (.ssh, .env, keys) $\rightarrow$ ask\\
+      3 redirects, \$( ), backticks, \& $\rightarrow$ ask\\4 every part must be a read-only program};
+  \seqret{-4.5}{\xP}{\xT}{4\; allow / ask / block}
+
+  \seqframe{-0.6}{13.8}{-4.9}{-11.9}{alt}{block}
+  \seqmsg{-5.6}{\xT}{\xI}{ui\_error ``BLOCKED by policy''}
+  \seqret{-6.3}{\xT}{\xA}{error: blocked, do not work around it}
+  \seqelse{-0.6}{13.8}{-6.8}{ask}
+  \seqmsg{-7.5}{\xT}{\xI}{5\; ui\_approve (action, reason, risk)}
+  \seqret{-8.2}{\xI}{\xU}{6\; Approval needed: y / n / a}
+  \seqmsg{-8.9}{\xU}{\xI}{7\; answer (Enter = no)}
+  \seqret{-9.6}{\xI}{\xT}{8\; yes, no or always}
+  \node[font=\tiny, align=left, anchor=west] at (-0.5,-10.3) {skipped when \texttt{-{}-yes} is set or ``always allow'' was chosen for this program; a ``no'' returns ``denied by the user''};
+  \seqelse{-0.6}{13.8}{-10.8}{allow}
+  \node[font=\tiny] at (6.6,-11.4) {runs without asking};
+
+  \seqframe{-0.6}{13.8}{-12.3}{-14.7}{opt}{allowed or approved}
+  \seqmsg{-13.0}{\xT}{\xS}{9\; env -u GEMINI\_API\_KEY bash -c cmd \;(stdin /dev/null, watchdog)}
+  \seqret{-13.7}{\xS}{\xT}{10\; stdout, stderr, exit code}
+  \seqret{-14.35}{\xT}{\xA}{11\; result.json (cut to about 16 KB)}
+\end{tikzpicture}

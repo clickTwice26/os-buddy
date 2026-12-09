@@ -1,0 +1,65 @@
+% figures/tikz/styles.tex: shared TikZ styles and macros for every diagram.
+\definecolor{osbBlue}{RGB}{33,90,160}
+\definecolor{osbGreen}{RGB}{40,140,70}
+\definecolor{osbAmber}{RGB}{200,130,0}
+\definecolor{osbRed}{RGB}{190,40,40}
+\definecolor{osbGrey}{RGB}{235,238,242}
+\definecolor{osbLine}{RGB}{90,96,110}
+
+\tikzset{
+  >=Stealth,
+  % generic boxes
+  box/.style={draw=osbLine, fill=white, rounded corners=2pt, align=center,
+              inner sep=4pt, font=\scriptsize},
+  layer/.style={draw=osbLine, fill=osbGrey, rounded corners=3pt, align=center,
+                inner sep=5pt, font=\scriptsize},
+  ext/.style={box, dashed, fill=white},
+  % flowchart shapes
+  start/.style={box, rounded corners=8pt, fill=osbGrey, font=\scriptsize\bfseries},
+  pstep/.style={box, text width=3.3cm},
+  decision/.style={diamond, aspect=2.2, draw=osbLine, fill=white, align=center,
+                   inner sep=1pt, font=\scriptsize, text width=2.6cm},
+  allowN/.style={box, fill=osbGreen!15, draw=osbGreen, font=\scriptsize\bfseries},
+  askN/.style={box, fill=osbAmber!15, draw=osbAmber, font=\scriptsize\bfseries},
+  blockN/.style={box, fill=osbRed!12, draw=osbRed, font=\scriptsize\bfseries},
+  flow/.style={->, draw=osbLine},
+  lbl/.style={font=\tiny, fill=white, inner sep=1pt},
+  % use case
+  uc/.style={ellipse, draw=osbLine, fill=white, align=center, inner sep=1pt,
+             minimum height=0.8cm, minimum width=3.7cm, font=\scriptsize},
+  rel/.style={dashed, ->, draw=osbLine},
+  rellab/.style={font=\tiny\itshape, fill=white, inner sep=1pt},
+  % sequence diagrams
+  part/.style={draw=osbLine, fill=osbGrey, rounded corners=2pt, align=center,
+               font=\scriptsize\bfseries, minimum width=2.1cm, minimum height=0.7cm},
+  life/.style={draw=osbLine!60, dashed},
+  frm/.style={draw=osbBlue, thin},
+  frmlab/.style={font=\tiny\bfseries, fill=osbBlue!10, draw=osbBlue, inner sep=2pt},
+  note/.style={draw=osbAmber, fill=osbAmber!8, align=left, font=\tiny, inner sep=3pt},
+}
+
+% \osbactor{x}{y}{label}: UML stick figure
+\newcommand{\osbactor}[3]{%
+  \draw[osbLine] (#1,#2+0.45) circle (0.13);
+  \draw[osbLine] (#1,#2+0.32) -- (#1,#2-0.08);
+  \draw[osbLine] (#1-0.22,#2+0.2) -- (#1+0.22,#2+0.2);
+  \draw[osbLine] (#1,#2-0.08) -- (#1-0.18,#2-0.40);
+  \draw[osbLine] (#1,#2-0.08) -- (#1+0.18,#2-0.40);
+  \node[align=center, anchor=north, font=\scriptsize] at (#1,#2-0.45) {#3};}
+
+% Sequence helpers.  \seqmsg{y}{x-from}{x-to}{text}  solid call
+%                    \seqret{y}{x-from}{x-to}{text}  dashed reply
+%                    \seqself{y}{x}{text}            call to itself
+%                    \seqframe{x1}{x2}{ytop}{ybot}{kind}{guard}
+\newcommand{\seqmsg}[4]{\draw[->, osbLine] (#2,#1) -- node[above, pos=0.5, font=\tiny, align=center] {#4} (#3,#1);}
+\newcommand{\seqret}[4]{\draw[->, osbLine, dashed] (#2,#1) -- node[above, pos=0.5, font=\tiny, align=center] {#4} (#3,#1);}
+\newcommand{\seqself}[3]{\draw[->, osbLine] (#2,#1) -- ++(0.45,0) -- ++(0,-0.35) -- ++(-0.45,0);
+  \node[anchor=west, font=\tiny, align=left] at (#2+0.5,#1-0.17) {#3};}
+\newcommand{\seqframe}[6]{%
+  \draw[frm] (#1,#3) rectangle (#2,#4);
+  \node[frmlab, anchor=north west] at (#1,#3) {#5};
+  \node[anchor=north west, font=\tiny\itshape] at (#1+0.75,#3-0.02) {[#6]};}
+% \seqelse{x1}{x2}{y}{guard}: dashed divider inside an alt frame
+\newcommand{\seqelse}[4]{%
+  \draw[frm, dashed] (#1,#3) -- (#2,#3);
+  \node[anchor=north east, font=\tiny\itshape] at (#2-0.1,#3-0.02) {[#4]};}

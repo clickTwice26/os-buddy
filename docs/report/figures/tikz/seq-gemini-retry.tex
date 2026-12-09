@@ -1,0 +1,26 @@
+% figures/tikz/seq-gemini-retry.tex: calling Gemini with retries
+\begin{tikzpicture}
+  \def\xA{0}\def\xG{3.2}\def\xU{6.4}\def\xC{9.6}\def\xX{12.8}
+  \node[part] at (\xA,0) {agent.sh};
+  \node[part] at (\xG,0) {gemini.sh};
+  \node[part] at (\xU,0) {ui.sh};
+  \node[part] at (\xC,0) {curl};
+  \node[part] at (\xX,0) {Gemini API};
+  \foreach \x in {\xA,\xG,\xU,\xC,\xX} \draw[life] (\x,-0.4) -- (\x,-10.6);
+
+  \seqmsg{-1.2}{\xA}{\xG}{1\; gemini\_call request.json}
+  \node[note, anchor=west] at (3.4,-1.75) {attempt = 1, delay = 2 s, at most 4 attempts};
+  \seqframe{-0.7}{13.6}{-2.3}{-10.3}{loop}{until success or out of attempts}
+  \seqmsg{-3.0}{\xG}{\xC}{2\; API key on stdin (\texttt{-{}-config -}), body file}
+  \seqmsg{-3.7}{\xC}{\xX}{3\; HTTPS POST (max 300 s)}
+  \seqret{-4.4}{\xX}{\xC}{4\; HTTP status + JSON}
+  \seqret{-5.1}{\xC}{\xG}{5\; status, response.json}
+  \seqframe{-0.5}{13.4}{-5.5}{-10.0}{alt}{200}
+  \seqret{-6.2}{\xG}{\xA}{return 0}
+  \seqelse{-0.5}{13.4}{-6.6}{429, 5xx or 000 (network), attempts left}
+  \seqmsg{-7.3}{\xG}{\xU}{warn ``retrying in N s''}
+  \seqself{-7.6}{\xG}{sleep, delay $\times$ 2}
+  \seqelse{-0.5}{13.4}{-8.5}{other status, or last attempt used}
+  \seqmsg{-9.2}{\xG}{\xU}{error ``Gemini API error (HTTP code)''}
+  \seqret{-9.7}{\xG}{\xA}{return 1}
+\end{tikzpicture}

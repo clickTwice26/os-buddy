@@ -1,0 +1,34 @@
+% figures/tikz/seq-agent-loop.tex: one goal, end to end (the agent loop)
+\begin{tikzpicture}
+  \def\xU{0}\def\xA{3.2}\def\xG{6.4}\def\xP{9.6}\def\xO{12.8}
+  \osbactor{\xU}{0.15}{}
+  \node[part] at (\xU,-0.75) {User};
+  \node[part] at (\xA,0) {os-buddy\\\tiny agent.sh};
+  \node[part] at (\xG,0) {Gemini API};
+  \node[part] at (\xP,0) {Safety policy\\\tiny policy.sh};
+  \node[part] at (\xO,0) {Operating\\system};
+  \foreach \x in {\xA,\xG,\xP,\xO} \draw[life] (\x,-0.4) -- (\x,-15.2);
+  \draw[life] (\xU,-1.1) -- (\xU,-15.2);
+
+  \seqmsg{-1.6}{\xU}{\xA}{1\; ``find the 3 largest files''}
+  \seqself{-2.0}{\xA}{2\; add goal to history,\\build system prompt}
+
+  \seqframe{2.3}{13.6}{-3.0}{-13.1}{loop}{until a reply has no tool call, or step 30}
+  \seqmsg{-3.8}{\xA}{\xG}{3\; history + system prompt + tool list}
+  \seqret{-4.5}{\xG}{\xA}{4\; functionCall: run\_command}
+  \seqmsg{-5.3}{\xA}{\xP}{5\; check the command}
+  \seqret{-6.0}{\xP}{\xA}{6\; allow, ask or block}
+
+  \seqframe{2.6}{13.4}{-6.4}{-12.0}{alt}{allow, or approved}
+  \seqmsg{-7.1}{\xA}{\xO}{7\; run (timeout, key removed from env)}
+  \seqret{-7.8}{\xO}{\xA}{8\; stdout, stderr, exit code (max 16 KB)}
+  \seqelse{2.6}{13.4}{-8.3}{ask}
+  \seqret{-9.1}{\xA}{\xU}{approve this action? [y/n/a]}
+  \seqmsg{-9.8}{\xU}{\xA}{n (or Enter / Ctrl-D)}
+  \seqelse{2.6}{13.4}{-10.3}{block}
+  \node[font=\tiny, align=center] at (7.9,-11.0) {never runs, even with \texttt{-{}-yes}; the model is told\\``blocked by safety policy, do not work around it''};
+
+  \seqmsg{-12.5}{\xA}{\xG}{9\; functionResponse (result, denial or block)}
+  \seqret{-13.7}{\xG}{\xA}{10\; final text answer, no tool call}
+  \seqret{-14.6}{\xA}{\xU}{11\; answer printed, exit 0 (3 if step limit)}
+\end{tikzpicture}

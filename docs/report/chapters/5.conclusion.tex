@@ -1,0 +1,32 @@
+\chapter{Conclusion}\label{ch:conclusion}
+
+\begin{center}
+This chapter summarises what was achieved, states the limitations of the current version honestly, and lists the most useful next steps.
+\end{center}
+
+\section{Summary}
+We built os-buddy, an operating-system operator written in Bash. It covers every task in the CSE324 shell-script project statement with fixed, offline admin commands: process management (\cmd{proc}), disk monitoring (\cmd{disk}), backup automation (\cmd{backup}), system health monitoring (\cmd{health}) and user management (\cmd{users}), plus a single dashboard (\cmd{status}). Each produces a readable plain-text report and an exit code that works in scripts and cron.
+
+On top of these, os-buddy has an AI agent that uses Gemini function calling to plan and carry out goals described in plain English, in one-shot or chat mode. We designed it with the PEAS model and kept the human in control with a fail-closed safety policy: read-only commands run automatically, changes ask first, and destructive patterns are always blocked. The API key never reaches the process list or the commands the agent runs. An offline suite of 578 checks in 19 files verifies the behaviour, and real runs showed the agent completing goals, recovering from a denied action and respecting a refusal.
+
+The project applied the course content (Linux commands, shell programming, file permissions, process monitoring and user administration) in one tool, and gave the team experience in design, testing and collaboration.
+
+\section{Limitation}\label{sec:limits}
+\begin{itemize}
+  \item \textbf{Text-based policy.} The policy matches command text and does not fully parse shell syntax. Some ``read-only'' programs have flags that write or execute (for example \cmd{git diff -{}-output=FILE}), wildcards and variables can hide sensitive paths, \cmd{read\_file} follows symbolic links, and some quoted or reshaped destructive commands (\cmd{rm -rf "/"}, \cmd{find / -delete}) only ask instead of being blocked. Several of these are addressed in the \cmd{src/security/} rewrite, which is not yet used by the main program.
+  \item \textbf{Prompt injection.} Text in files or command output can still persuade the model to propose a harmful action. The policy still applies, but ``ask'' items depend on the user reading carefully, and \cmd{-{}-yes} removes that check.
+  \item \textbf{Command execution.} The timeout stops a command and its direct children only; each command runs in a fresh shell, so \cmd{cd} does not carry over; interactive programs cannot be used.
+  \item \textbf{Agent and API.} History is trimmed by size, not by tokens; retries ignore the server's suggested wait time; Ctrl-C quits instead of returning to the chat prompt; only Gemini is supported.
+  \item \textbf{Admin commands.} On Linux, \cmd{ps} reports CPU as a lifetime average, so \cmd{proc} rankings can include processes that were busy long ago; \cmd{users lock} blocks passwords but not SSH keys; backups are local and not encrypted.
+  \item \textbf{Testing.} Coverage is measured only approximately; real API runs were checked by hand rather than in CI; at the final commit some CI jobs (lint and several Linux containers) were failing.
+\end{itemize}
+
+\section{Future Work}
+\begin{enumerate}
+  \item Switch the main program to the \cmd{src/security/} layer, so that the audit log, redaction, symlink resolution and stricter rules protect every tool.
+  \item Replace text matching with per-program flag allow-lists and path normalisation, and block reshaped destructive commands.
+  \item Run each command in its own process group so a timeout stops everything it started; add a working-folder argument to \cmd{run\_command}.
+  \item Fix the failing CI jobs, measure coverage with \cmd{kcov}, and add a nightly CI job that runs real API scenarios with a protected key.
+  \item Add encrypted, off-machine backups, sampled CPU use in \cmd{proc}, and full account locking.
+  \item Add token-based history trimming, cost reporting, and support for another model provider.
+\end{enumerate}
